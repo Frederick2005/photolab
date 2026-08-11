@@ -1,47 +1,97 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCart } from '@/lib/cart-store';
 import { useAuth } from '@/lib/auth-context';
 import { supabase } from '@/lib/supabase';
-import { Loader2, ShoppingBag, Check, ArrowLeft, Mail, Smartphone, MapPin } from 'lucide-react';
+import { Loader2, ShoppingBag, Check, ArrowLeft, Mail, Smartphone, MapPin, Clock } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 
 type PaymentMethod = 'mtn' | 'airtel';
+type CheckoutState = 'form' | 'processing' | 'verifying' | 'success' | 'cancelled';
 
 export default function CheckoutPage() {
   const { items, total, clearCart } = useCart();
   const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const [processing, setProcessing] = useState(false);
+  const [state, setState] = useState<CheckoutState>('form');
   const [error, setError] = useState('');
-  const [success, setSuccess] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('mtn');
   const [phone, setPhone] = useState('');
   const [mmName, setMmName] = useState('');
+  const [exchangeRate, setExchangeRate] = useState(3800);
+  const [pendingOrderId, setPendingOrderId] = useState<string | null>(null);
   const hasPrintItems = items.some((i) => i.productType === 'print');
   const [shipping, setShipping] = useState({ name: '', address: '', city: '', postal: '', country: '' });
   const [shippingError, setShippingError] = useState('');
+  const pollRef = useRef<NodeJS.Timeout | null>(null);
+  const cartClearedRef = useRef(false);
 
-  const USD_TO_UGX_RATE = 3800;
-  const totalUgx = Math.round(total * USD_TO_UGX_RATE);
-
+  const totalUgx = Math.round(total * exchangeRate);
+  const orderIdParam = searchParams.get('order');
   const cancelled = searchParams.get('status') === 'cancelled';
-  const statusSuccess = searchParams.get('status') === 'success';
 
   useEffect(() => {
     if (!authLoading && !user) router.push('/signin?redirect=checkout');
   }, [authLoading, user, router]);
 
+  // When redirected back from Flutterwave with ?order=ID, verify the actual order status
   useEffect(() => {
-    if (statusSuccess) {
-      setSuccess(true);
-      clearCart();
-    }
-  }, [statusSuccess, clearCart]);
+    if (!orderIdParam || !user) return;
+    setState('verifying');
+    setPendingOrderId(orderIdParam);
+
+    let attempts = 0;
+    const maxAttempts = 20;
+
+    const poll = async () => {
+      attempts++;
+      const { data: order, error } = await supabase
+        .from('orders')
+        .select('id, status')
+        .eq('id', orderIdParam)
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+      if (error || !order) {
+        setState('form');
+        setError('Could not verify your order. Please check your account for details.');
+        return;
+      }
+
+      if (order.status === 'paid') {
+        if (!cartClearedRef.current) {
+          clearCart();
+          cartClearedRef.current = true;
+        }
+        setState('success');
+        return;
+      }
+
+      if (order.status === 'failed') {
+        setState('form');
+        setError('Payment was not completed. Please try again.');
+        return;
+      }
+
+      if (attempts >= maxAttempts) {
+        setState('form');
+        setError('Payment is still being processed. Check your account for updates shortly.');
+        return;
+      }
+
+      pollRef.current = setTimeout(poll, 3000);
+    };
+
+    poll();
+
+    return () => {
+      if (pollRef.current) clearTimeout(pollRef.current);
+    };
+  }, [orderIdParam, user, clearCart]);
 
   if (authLoading || !user) {
     return (
@@ -51,14 +101,14 @@ export default function CheckoutPage() {
     );
   }
 
-  if (success) {
+  if (state === 'success') {
     return (
       <div className="max-w-screen-md mx-auto px-4 py-20 text-center space-y-4">
         <div className="w-16 h-16 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center mx-auto">
           <Check size={28} className="text-green-600 dark:text-green-400" />
         </div>
-        <h1 className="font-playfair text-2xl font-bold">Payment Successful!</h1>
-        <p className="text-sm text-muted-foreground">Your order has been confirmed. Check your account for details.</p>
+        <h1 className="font-playfair text-2xl font-bold">Payment Successful</h1>
+        <p className="text-sm text-muted-foreground">Your order has been confirmed. A receipt has been sent to your email.</p>
         <Link href="/account" className="inline-block text-sm font-medium underline underline-offset-4">
           View your orders →
         </Link>
@@ -66,7 +116,20 @@ export default function CheckoutPage() {
     );
   }
 
-  if (items.length === 0 && !cancelled) {
+  if (state === 'verifying') {
+    return (
+      <div className="max-w-screen-md mx-auto px-4 py-20 text-center space-y-4">
+        <div className="w-16 h-16 rounded-full bg-secondary flex items-center justify-center mx-auto">
+          <Clock size={28} className="text-muted-foreground animate-pulse" />
+        </div>
+        <h1 className="font-playfair text-2xl font-bold">Verifying Payment</h1>
+        <p className="text-sm text-muted-foreground">Please wait while we confirm your payment with Flutterwave…</p>
+        <Loader2 size={20} className="animate-spin text-muted-foreground mx-auto" />
+      </div>
+    );
+  }
+
+  if (items.length === 0 && !cancelled && !orderIdParam) {
     return (
       <div className="max-w-screen-md mx-auto px-4 py-20 text-center space-y-4">
         <ShoppingBag size={40} className="text-muted-foreground/40 mx-auto" />
@@ -80,19 +143,19 @@ export default function CheckoutPage() {
   }
 
   async function handleCheckout() {
-    setProcessing(true);
+    setState('processing');
     setError('');
 
     if (!phone.trim()) {
       setError('Please enter your mobile money phone number.');
-      setProcessing(false);
+      setState('form');
       return;
     }
 
     if (hasPrintItems) {
       if (!shipping.name.trim() || !shipping.address.trim() || !shipping.city.trim() || !shipping.country.trim()) {
         setShippingError('Please fill in all shipping address fields for your print order.');
-        setProcessing(false);
+        setState('form');
         return;
       }
       setShippingError('');
@@ -136,23 +199,67 @@ export default function CheckoutPage() {
 
       if (!response.ok) {
         setError(data.error || "Checkout failed. Please try again.");
-        setProcessing(false);
+        setState('form');
         return;
       }
 
+      if (data.rate) setExchangeRate(data.rate);
+      if (data.orderId) setPendingOrderId(data.orderId);
+
       if (data.flwResponse?.data?.link) {
-        clearCart();
+        if (!cartClearedRef.current) {
+          clearCart();
+          cartClearedRef.current = true;
+        }
         window.location.href = data.flwResponse.data.link;
       } else if (data.flwResponse?.data?.redirect_url) {
-        clearCart();
+        if (!cartClearedRef.current) {
+          clearCart();
+          cartClearedRef.current = true;
+        }
         window.location.href = data.flwResponse.data.redirect_url;
       } else {
-        clearCart();
-        setSuccess(true);
+        // No redirect — for mobile money USSD, the charge may complete inline
+        // Start polling the order status
+        if (data.orderId) {
+          setPendingOrderId(data.orderId);
+          setState('verifying');
+
+          let attempts = 0;
+          const poll = async () => {
+            attempts++;
+            const { data: order } = await supabase
+              .from('orders')
+              .select('id, status')
+              .eq('id', data.orderId)
+              .eq('user_id', user.id)
+              .maybeSingle();
+
+            if (order?.status === 'paid') {
+              setState('success');
+              return;
+            }
+            if (order?.status === 'failed') {
+              setState('form');
+              setError('Payment was not completed. Please try again.');
+              return;
+            }
+            if (attempts < 20) {
+              pollRef.current = setTimeout(poll, 3000);
+            } else {
+              setState('form');
+              setError('Payment is still being processed. Check your account for updates shortly.');
+            }
+          };
+          poll();
+        } else {
+          setState('form');
+          setError('Unable to initiate payment. Please try again.');
+        }
       }
     } catch (err) {
       setError("Network error. Please try again.");
-      setProcessing(false);
+      setState('form');
     }
   }
 
@@ -160,6 +267,8 @@ export default function CheckoutPage() {
     { key: 'mtn', label: 'MTN Mobile Money', description: 'Pay with your MTN MoMo wallet', placeholder: '077XXXXXXXX' },
     { key: 'airtel', label: 'Airtel Money', description: 'Pay with your Airtel Money wallet', placeholder: '070XXXXXXXX' },
   ];
+
+  const isReadOnly = state === 'processing';
 
   return (
     <div className="max-w-screen-lg mx-auto px-4 sm:px-6 py-10 page-enter">
@@ -249,45 +358,50 @@ export default function CheckoutPage() {
                 <div className="space-y-1.5 sm:col-span-2">
                   <label className="text-xs font-medium">Full Name</label>
                   <input
+                    disabled={isReadOnly}
                     value={shipping.name}
                     onChange={(e) => setShipping({ ...shipping, name: e.target.value })}
-                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                     placeholder="Recipient name"
                   />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label className="text-xs font-medium">Street Address</label>
                   <input
+                    disabled={isReadOnly}
                     value={shipping.address}
                     onChange={(e) => setShipping({ ...shipping, address: e.target.value })}
-                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                     placeholder="123 Main Street, Apt 4B"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium">City</label>
                   <input
+                    disabled={isReadOnly}
                     value={shipping.city}
                     onChange={(e) => setShipping({ ...shipping, city: e.target.value })}
-                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                     placeholder="City"
                   />
                 </div>
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium">Postal Code</label>
                   <input
+                    disabled={isReadOnly}
                     value={shipping.postal}
                     onChange={(e) => setShipping({ ...shipping, postal: e.target.value })}
-                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                     placeholder="Postal code"
                   />
                 </div>
                 <div className="space-y-1.5 sm:col-span-2">
                   <label className="text-xs font-medium">Country</label>
                   <input
+                    disabled={isReadOnly}
                     value={shipping.country}
                     onChange={(e) => setShipping({ ...shipping, country: e.target.value })}
-                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                     placeholder="Country"
                   />
                 </div>
@@ -307,12 +421,13 @@ export default function CheckoutPage() {
 
             {/* Payment method selector */}
             <div className="space-y-2">
-              {paymentMethods.map(({ key, label, description, placeholder: ph }) => (
+              {paymentMethods.map(({ key, label, description }) => (
                 <button
                   key={key}
+                  disabled={isReadOnly}
                   onClick={() => { setPaymentMethod(key); setPhone(''); }}
                   className={cn(
-                    'w-full flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left',
+                    'w-full flex items-center gap-3 p-4 rounded-xl border-2 transition-all text-left disabled:opacity-50',
                     paymentMethod === key
                       ? 'border-foreground bg-background'
                       : 'border-border bg-background hover:border-muted-foreground/40'
@@ -343,10 +458,11 @@ export default function CheckoutPage() {
                   <Smartphone size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <input
                     type="tel"
+                    disabled={isReadOnly}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={paymentMethod === 'mtn' ? '077XXXXXXXX' : '070XXXXXXXX'}
-                    className="w-full pl-9 pr-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                    className="w-full pl-9 pr-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                   />
                 </div>
               </div>
@@ -356,10 +472,11 @@ export default function CheckoutPage() {
                 </label>
                 <input
                   type="text"
+                  disabled={isReadOnly}
                   value={mmName}
                   onChange={(e) => setMmName(e.target.value)}
                   placeholder="Your registered name"
-                  className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring"
+                  className="w-full px-4 py-2.5 text-sm bg-background rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
                 />
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
@@ -369,10 +486,10 @@ export default function CheckoutPage() {
 
             <button
               onClick={handleCheckout}
-              disabled={processing}
+              disabled={state === 'processing'}
               className="w-full flex items-center justify-center gap-2 bg-foreground text-background font-semibold text-sm py-4 rounded-xl hover:opacity-90 transition-opacity disabled:opacity-60"
             >
-              {processing ? (
+              {state === 'processing' ? (
                 <><Loader2 size={16} className="animate-spin" /> Processing…</>
               ) : (
                 <><Smartphone size={15} /> Pay UGX {totalUgx.toLocaleString()} via {paymentMethod === 'mtn' ? 'MTN MoMo' : 'Airtel Money'}</>

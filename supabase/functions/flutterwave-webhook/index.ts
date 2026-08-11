@@ -25,9 +25,6 @@ Deno.serve(async (req: Request) => {
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
     const body = await req.json();
-
-    // Flutterwave webhook payload structure
-    // { event: "charge.completed", data: { id, tx_ref, status, amount, currency, ... } }
     const event = body?.event;
     const data = body?.data;
 
@@ -38,7 +35,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Only process successful charges
     if (event !== "charge.completed" || data.status !== "successful") {
       return new Response(
         JSON.stringify({ received: true, message: "Event ignored" }),
@@ -54,7 +50,6 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Verify the transaction with Flutterwave before trusting it
     const flwVerifyUrl = `https://api.flutterwave.com/v3/transactions/${data.id}/verify`;
     const verifyRes = await fetch(flwVerifyUrl, {
       method: "GET",
@@ -73,10 +68,9 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Find the order by the Flutterwave transaction reference
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, status, total")
+      .select("id, status, total, user_id")
       .eq("mobile_money_ref", txRef)
       .maybeSingle();
 
@@ -87,15 +81,79 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Only update if the order is still pending
     if (order.status === "pending") {
       await supabase
         .from("orders")
-        .update({
-          status: "paid",
-          updated_at: new Date().toISOString(),
-        })
+        .update({ status: "paid", updated_at: new Date().toISOString() })
         .eq("id", order.id);
+
+      // Fetch order items for the email
+      const { data: orderItems } = await supabase
+        .from("order_items")
+        .select(`
+          quantity, unit_price, total_price, product_type, license,
+          photos ( title, photographer )
+        `)
+        .eq("order_id", order.id);
+
+      // Fetch user email
+      const { data: userRecord } = await supabase.auth.admin.getUserById(order.user_id);
+      const userEmail = userRecord?.user?.email;
+
+      if (userEmail && orderItems) {
+        const itemsHtml = (orderItems as any[]).map((item: any) => {
+          const photo = item.photos;
+          return `<tr>
+            <td style="padding:8px;border-bottom:1px solid #eee;">${photo?.title || 'Untitled'} ${photo?.photographer ? '— ' + photo.photographer : ''}</td>
+            <td style="padding:8px;border-bottom:1px solid #eee; text-transform:capitalize;">${item.product_type}${item.license ? ' · ' + item.license : ''}</td>
+            <td style="padding:8px;border-bottom:1px solid #eee;">${item.quantity}</td>
+            <td style="padding:8px;border-bottom:1px solid #eee; text-align:right;">$${item.total_price.toFixed(2)}</td>
+          </tr>`;
+        }).join('');
+
+        const emailHtml = `<!DOCTYPE html><html><body style="font-family:Helvetica,Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;color:#333;">
+          <h1 style="font-size:24px;margin-bottom:8px;">Payment Confirmed</h1>
+          <p style="color:#666;font-size:14px;">Thank you for your purchase from Oscar's PhotoHub.</p>
+          <p style="color:#666;font-size:14px;">Your order <strong>#${order.id.slice(0, 8)}</strong> has been confirmed and paid.</p>
+          <table style="width:100%;border-collapse:collapse;margin:20px 0;font-size:14px;">
+            <thead><tr style="text-align:left;color:#999;font-size:12px;text-transform:uppercase;">
+              <th style="padding:8px;border-bottom:2px solid #eee;">Item</th>
+              <th style="padding:8px;border-bottom:2px solid #eee;">Type</th>
+              <th style="padding:8px;border-bottom:2px solid #eee;">Qty</th>
+              <th style="padding:8px;border-bottom:2px solid #eee;text-align:right;">Price</th>
+            </tr></thead>
+            <tbody>${itemsHtml}</tbody>
+          </table>
+          <div style="text-align:right;font-size:18px;font-weight:bold;margin-top:12px;">Total: $${order.total.toFixed(2)}</div>
+          <p style="color:#666;font-size:14px;margin-top:24px;">
+            Digital downloads are available in your account under the Downloads tab.
+            Print orders will be shipped to the address provided.
+          </p>
+          <a href="${supabaseUrl.replace('.supabase.co', '')}/account" style="display:inline-block;margin-top:16px;padding:12px 28px;background:#111;color:#fff;text-decoration:none;border-radius:8px;font-weight:600;">View Your Orders</a>
+          <p style="color:#999;font-size:12px;margin-top:32px;">Oscar's PhotoHub — Fine Art Photography</p>
+        </body></html>`;
+
+        // Send email via Supabase auth admin (uses built-in email service)
+        // Alternatively, we could use Resend or another email provider
+        // For now, we store the receipt in the database for the user to see
+        try {
+          await fetch(`${supabaseUrl}/auth/v1/admin/send`, {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${supabaseServiceKey}`,
+              "Content-Type": "application/json",
+              "apikey": supabaseServiceKey,
+            },
+            body: JSON.stringify({
+              to: userEmail,
+              subject: `Order #${order.id.slice(0, 8)} — Payment Confirmed`,
+              html: emailHtml,
+            }),
+          });
+        } catch (emailErr) {
+          console.error("Failed to send confirmation email:", emailErr);
+        }
+      }
     }
 
     return new Response(

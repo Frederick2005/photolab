@@ -113,14 +113,32 @@ export default function AccountPage() {
 
   async function handleDownload(item: OrderItem) {
     if (!user) return;
-    // Log the download
-    await supabase.from('download_log').insert({
-      order_item_id: item.id,
-      user_id: user.id,
-    });
-    // Open the full-res image in a new tab
-    if (item.photos?.image_url) {
-      window.open(item.photos.image_url, '_blank');
+    try {
+      const { data: session } = await supabase.auth.getSession();
+      const token = session.session?.access_token;
+      if (!token) return;
+
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/secure-download?order_item_id=${item.id}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.error || 'Download failed');
+      }
+
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = window.document.createElement('a');
+      a.href = url;
+      a.download = `${item.photos?.title?.replace(/[^a-zA-Z0-9]/g, '_') || 'download'}.jpg`;
+      window.document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      console.error('Download error:', err);
     }
   }
 
@@ -307,6 +325,54 @@ export default function AccountPage() {
                     );
                   })()}
                 </div>
+
+                {/* Fulfillment timeline */}
+                {(() => {
+                  const order = orders.find((o) => o.id === selectedOrder);
+                  if (!order) return null;
+                  const hasPrint = orderItems.some((i) => i.product_type === 'print');
+                  if (!hasPrint) return null;
+
+                  const steps = [
+                    { key: 'paid', label: 'Payment Confirmed', desc: 'Your order has been paid.' },
+                    { key: 'shipped', label: 'Shipped', desc: 'Your print is on the way.' },
+                    { key: 'delivered', label: 'Delivered', desc: 'Your print has arrived.' },
+                  ];
+                  const statusOrder = ['paid', 'shipped', 'delivered'];
+                  const currentIdx = statusOrder.indexOf(order.status);
+                  if (currentIdx === -1) return null;
+
+                  return (
+                    <div className="mb-4 pb-4 border-b border-border">
+                      <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3">Fulfillment Status</p>
+                      <div className="space-y-3">
+                        {steps.map((step, idx) => {
+                          const isComplete = idx <= currentIdx;
+                          const isCurrent = idx === currentIdx;
+                          return (
+                            <div key={step.key} className="flex items-start gap-3">
+                              <div className={cn(
+                                'w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 transition-colors',
+                                isComplete ? 'bg-green-500' : 'bg-border'
+                              )}>
+                                {isComplete && <Check size={11} className="text-white" />}
+                              </div>
+                              <div>
+                                <p className={cn('text-xs font-medium', isComplete ? 'text-foreground' : 'text-muted-foreground')}>
+                                  {step.label}
+                                </p>
+                                <p className="text-[10px] text-muted-foreground mt-0.5">{step.desc}</p>
+                              </div>
+                              {isCurrent && (
+                                <span className="ml-auto text-[10px] text-green-600 dark:text-green-400 font-medium">Current</span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Shipping address */}
                 {orders.find((o) => o.id === selectedOrder)?.shipping_address && (

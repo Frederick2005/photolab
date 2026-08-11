@@ -23,8 +23,26 @@ export default async function JournalPostPage({ params }: Props) {
   const post = await getPost(params.slug);
   if (!post) notFound();
 
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://luminalibrary.com';
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Article',
+    headline: post.title,
+    description: post.excerpt || undefined,
+    image: post.cover_url || undefined,
+    author: { '@type': 'Person', name: post.author || undefined },
+    publisher: { '@type': 'Organization', name: "Oscar's PhotoHub" },
+    datePublished: post.published_at || undefined,
+    mainEntityOfPage: `${siteUrl}/journal/${post.slug}`,
+  };
+
   return (
-    <div className="page-enter">
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <div className="page-enter">
       {/* Hero */}
       <div className="relative h-64 sm:h-96 overflow-hidden">
         {post.cover_url && (
@@ -68,5 +86,6 @@ export default async function JournalPostPage({ params }: Props) {
         )}
       </div>
     </div>
+    </>
   );
 }

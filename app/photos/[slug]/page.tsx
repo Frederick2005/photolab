@@ -61,5 +61,41 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function PhotoDetailPage({ params }: Props) {
   const data = await getData(params.slug);
   if (!data) notFound();
-  return <PhotoDetailClient {...data} />;
+
+  const { photo } = data;
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://luminalibrary.com';
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Product',
+    name: photo.title,
+    description: photo.description || photo.alt_text || undefined,
+    image: photo.image_url,
+    brand: { '@type': 'Brand', name: "Oscar's PhotoHub" },
+    offers: [
+      {
+        '@type': 'Offer',
+        name: 'Framed Print',
+        price: photo.price_print,
+        priceCurrency: 'USD',
+        availability: 'https://schema.org/InStock',
+      },
+      {
+        '@type': 'Offer',
+        name: 'Digital Download',
+        price: photo.price_digital,
+        priceCurrency: 'USD',
+        availability: 'https://schema.org/InStock',
+      },
+    ],
+  };
+
+  return (
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
+      <PhotoDetailClient {...data} />
+    </>
+  );
 }

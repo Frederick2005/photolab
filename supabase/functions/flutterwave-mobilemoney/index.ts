@@ -6,6 +6,19 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Client-Info, Apikey",
 };
 
+async function getUsdToUgxRate(): Promise<number> {
+  try {
+    const res = await fetch("https://api.flutterwave.com/v3/rates?from=USD&to=UGX&amount=1", {
+      headers: { "Authorization": `Bearer ${Deno.env.get("FLUTTERWAVE_SECRET_KEY")}` },
+    });
+    const data = await res.json();
+    if (data.status === "success" && data.data?.rate) {
+      return Math.round(data.data.rate);
+    }
+  } catch {}
+  return 3800;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 200, headers: corsHeaders });
@@ -27,8 +40,7 @@ Deno.serve(async (req: Request) => {
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
       return new Response(JSON.stringify({ error: "Missing auth header" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
@@ -36,8 +48,7 @@ Deno.serve(async (req: Request) => {
     const { data: userData, error: userError } = await supabase.auth.getUser(token);
     if (userError || !userData.user) {
       return new Response(JSON.stringify({ error: "Invalid session" }), {
-        status: 401,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
     const user = userData.user;
@@ -47,25 +58,20 @@ Deno.serve(async (req: Request) => {
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       return new Response(JSON.stringify({ error: "No items in order" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     if (!phone || !provider) {
       return new Response(JSON.stringify({ error: "Phone number and provider are required" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+        status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
     const subtotalUsd = items.reduce((s: number, i: any) => s + i.unitPrice * i.quantity, 0);
+    const rate = await getUsdToUgxRate();
+    const subtotalUgx = Math.round(subtotalUsd * rate);
 
-    // Convert USD to UGX (prices are stored in USD, Flutterwave charges in UGX)
-    const USD_TO_UGX_RATE = 3800;
-    const subtotalUgx = Math.round(subtotalUsd * USD_TO_UGX_RATE);
-
-    // Create order record
     const { data: order } = await supabase
       .from("orders")
       .insert({
@@ -83,7 +89,6 @@ Deno.serve(async (req: Request) => {
 
     const orderId = order?.id;
 
-    // Insert order items
     if (orderId) {
       for (const item of items) {
         await supabase.from("order_items").insert({
@@ -98,7 +103,6 @@ Deno.serve(async (req: Request) => {
       }
     }
 
-    // Build Flutterwave charge payload for mobile money (Uganda/MTN/Airtel)
     const txRef = `PHOTOHUB-${orderId?.slice(0, 8) || Date.now()}`;
     const network = provider === "mtn" ? "MTN" : "AIRTEL";
 
@@ -110,7 +114,7 @@ Deno.serve(async (req: Request) => {
       phone_number: phone,
       network: network,
       fullname: name || user.email,
-      redirect_url: `${origin || supabaseUrl}/account?status=success`,
+      redirect_url: `${origin || supabaseUrl}/checkout?order=${orderId || ""}`,
       customizations: {
         title: "Oscar's PhotoHub",
         description: `Order #${orderId?.slice(0, 8) || ""}`,
@@ -143,17 +147,12 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Store the Flutterwave transaction reference
     if (orderId) {
       await supabase.from("orders").update({ mobile_money_ref: txRef }).eq("id", orderId);
     }
 
     return new Response(
-      JSON.stringify({
-        txRef,
-        orderId,
-        flwResponse: flwData,
-      }),
+      JSON.stringify({ txRef, orderId, rate, flwResponse: flwData }),
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (err) {

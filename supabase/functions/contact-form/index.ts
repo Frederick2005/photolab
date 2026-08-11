@@ -33,6 +33,21 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    // Rate limiting: max 3 submissions per email per hour
+    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const { count } = await supabase
+      .from("contact_submissions")
+      .select("*", { count: "exact", head: true })
+      .eq("email", email.trim().toLowerCase())
+      .gte("created_at", oneHourAgo);
+
+    if (count && count >= 3) {
+      return new Response(
+        JSON.stringify({ error: "Too many submissions. Please try again later." }),
+        { status: 429, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const { error } = await supabase.from("contact_submissions").insert({
       name: name.trim(),
       email: email.trim().toLowerCase(),
