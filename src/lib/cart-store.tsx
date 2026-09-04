@@ -7,11 +7,16 @@ export type CartItem = {
   imageUrl: string
   photographer: string
   productType: 'digital' | 'print'
+  frameId?: string
   frameSlug?: string
   frameName?: string
+  sizeId?: string
   sizeName?: string
   license: string
   quantity: number
+  /** Client-side estimate only, for display (cart drawer, checkout summary).
+   *  The checkout edge function recomputes every price server-side from
+   *  photos/frames/print_sizes and never trusts this value. */
   unitPrice: number
 }
 

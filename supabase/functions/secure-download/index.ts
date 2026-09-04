@@ -98,15 +98,20 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    // Stream the file straight through rather than buffering it into memory
+    // with arrayBuffer() — matters once files are large, high-res originals
+    // rather than small demo images, and avoids the edge function's memory
+    // limit becoming a scalability ceiling.
     const contentType = fileRes.headers.get("content-type") || "application/octet-stream";
-    const fileBuffer = await fileRes.arrayBuffer();
+    const contentLength = fileRes.headers.get("content-length");
     const filename = `${photo.title?.replace(/[^a-zA-Z0-9]/g, "_") || "download"}.jpg`;
 
-    return new Response(fileBuffer, {
+    return new Response(fileRes.body, {
       status: 200,
       headers: {
         ...corsHeaders,
         "Content-Type": contentType,
+        ...(contentLength ? { "Content-Length": contentLength } : {}),
         "Content-Disposition": `attachment; filename="${filename}"`,
         "Cache-Control": "private, no-store",
       },

@@ -24,6 +24,21 @@ Deno.serve(async (req: Request) => {
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
+    const secretHash = Deno.env.get("FLUTTERWAVE_WEBHOOK_HASH");
+    if (!secretHash) {
+      return new Response(JSON.stringify({ error: "Webhook is not configured" }), {
+        status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // Flutterwave sends the configured static hash verbatim in `verif-hash`.
+    const incomingHash = req.headers.get("verif-hash");
+    if (!incomingHash || incomingHash !== secretHash) {
+      return new Response(JSON.stringify({ error: "Invalid signature" }), {
+        status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     const body = await req.json();
     const event = body?.event;
     const data = body?.data;
@@ -70,7 +85,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: order, error: orderError } = await supabase
       .from("orders")
-      .select("id, status, total, user_id")
+      .select("id, status, total, user_id, charged_amount, charged_currency")
       .eq("mobile_money_ref", txRef)
       .maybeSingle();
 
@@ -78,6 +93,25 @@ Deno.serve(async (req: Request) => {
       return new Response(
         JSON.stringify({ error: "Order not found for this transaction" }),
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Defense in depth: confirm the amount Flutterwave actually verified as
+    // paid matches what we expected to charge for this order. This won't
+    // catch a forged unitPrice on its own (that's fixed server-side at
+    // order-creation time now), but it does catch any tampering between
+    // charge creation and webhook delivery, and guards against a stale/
+    // mismatched charged_amount getting silently accepted.
+    if (
+      order.charged_amount == null ||
+      !order.charged_currency ||
+      Math.abs(Number(verifyData.data?.amount) - Number(order.charged_amount)) > 1 ||
+      verifyData.data?.currency !== order.charged_currency
+    ) {
+      console.error(`Amount mismatch for order ${order.id}: expected ${order.charged_amount} ${order.charged_currency}, verified ${verifyData.data?.amount} ${verifyData.data?.currency}`);
+      return new Response(
+        JSON.stringify({ error: "Payment amount does not match order" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
