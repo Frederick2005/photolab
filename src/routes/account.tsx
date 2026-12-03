@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react';
 import { createFileRoute, useNavigate, Link } from '@tanstack/react-router';
 import { useAuth } from '@/lib/auth-context';
-import { supabase } from '@/lib/supabase';
+import { api } from '@/lib/api';
+import { getAccessToken } from '@/lib/neon-auth';
 import { Loader2, Package, Download, User as UserIcon, LogOut, Mail, ShoppingBag, ArrowLeft, MapPin, Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -52,74 +53,42 @@ function AccountPage() {
   }, [loading, user, navigate]);
 
   useEffect(() => {
-    if (user) {
-      supabase
-        .from('orders')
-        .select('id, status, total, created_at, shipping_address')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .then(({ data }) => {
-          setOrders((data || []) as Order[]);
-          setOrdersLoading(false);
-        });
-
-      // Fetch paid digital order items for downloads tab
-      fetchDownloadItems(user.id);
-    }
+    if (!user) return;
+    let cancelled = false;
+    api<{ items: Order[] }>('/api/orders', { auth: true })
+      .then((r) => !cancelled && setOrders(r.items))
+      .catch(() => !cancelled && setOrders([]))
+      .finally(() => !cancelled && setOrdersLoading(false));
+    api<{ items: OrderItem[] }>('/api/orders/downloads', { auth: true })
+      .then((r) => !cancelled && setDownloadItems(r.items))
+      .catch(() => !cancelled && setDownloadItems([]))
+      .finally(() => !cancelled && setDownloadsLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, [user]);
-
-  async function fetchDownloadItems(userId: string) {
-    const { data: paidOrders } = await supabase
-      .from('orders')
-      .select('id')
-      .eq('user_id', userId)
-      .eq('status', 'paid');
-
-    if (!paidOrders || paidOrders.length === 0) {
-      setDownloadsLoading(false);
-      return;
-    }
-
-    const orderIds = paidOrders.map((o) => o.id);
-    const { data: items } = await supabase
-      .from('order_items')
-      .select(`
-        id, order_id, photo_id, product_type, license, quantity, unit_price, total_price,
-        photos ( title, image_url, thumb_url, photographer, slug )
-      `)
-      .in('order_id', orderIds)
-      .eq('product_type', 'digital');
-
-    setDownloadItems((items || []) as unknown as OrderItem[]);
-    setDownloadsLoading(false);
-  }
 
   async function loadOrderItems(orderId: string) {
     setSelectedOrder(orderId);
     setOrderItemsLoading(true);
-    const { data } = await supabase
-      .from('order_items')
-      .select(`
-        id, order_id, photo_id, product_type, license, quantity, unit_price, total_price,
-        photos ( title, image_url, thumb_url, photographer, slug )
-      `)
-      .eq('order_id', orderId);
-
-    setOrderItems((data || []) as unknown as OrderItem[]);
+    try {
+      const r = await api<{ items: OrderItem[] }>(`/api/orders/${encodeURIComponent(orderId)}`, { auth: true });
+      setOrderItems(r.items);
+    } catch {
+      setOrderItems([]);
+    }
     setOrderItemsLoading(false);
   }
 
   async function handleDownload(item: OrderItem) {
     if (!user) return;
     try {
-      const { data: session } = await supabase.auth.getSession();
-      const token = session.session?.access_token;
+      const token = await getAccessToken();
       if (!token) return;
 
-      const response = await fetch(
-        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/secure-download?order_item_id=${item.id}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
+      const response = await fetch(`/api/orders/items/${encodeURIComponent(item.id)}/download`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
       if (!response.ok) {
         const err = await response.json().catch(() => ({}));
@@ -130,7 +99,8 @@ function AccountPage() {
       const url = URL.createObjectURL(blob);
       const a = window.document.createElement('a');
       a.href = url;
-      a.download = `${item.photos?.title?.replace(/[^a-zA-Z0-9]/g, '_') || 'download'}.jpg`;
+      const ext = blob.type.includes('png') ? 'png' : blob.type.includes('webp') ? 'webp' : blob.type.includes('tiff') ? 'tif' : 'jpg';
+      a.download = `${item.photos?.title?.replace(/[^a-zA-Z0-9]/g, '_') || 'download'}.${ext}`;
       window.document.body.appendChild(a);
       a.click();
       a.remove();
@@ -166,8 +136,9 @@ function AccountPage() {
     { key: 'profile', label: 'Profile', icon: Mail },
   ];
 
-  const paidOrders = orders.filter((o) => o.status === 'paid');
-  const totalSpent = orders.reduce((s, o) => s + (o.total || 0), 0);
+  const PAID = ['paid', 'shipped', 'delivered'];
+  const paidOrders = orders.filter((o) => PAID.includes(o.status));
+  const totalSpent = paidOrders.reduce((s, o) => s + (o.total || 0), 0);
 
   return (
     <div className="max-w-screen-xl mx-auto px-4 sm:px-6 py-10 page-enter">

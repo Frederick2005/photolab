@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod';
-import { supabase } from '@/lib/supabase';
-import type { Photo } from '@/lib/supabase';
+import { api } from '@/lib/api';
+import type { Photo } from '@/lib/types';
 import PhotoCard from '@/components/photo-card';
 import { Search, SlidersHorizontal, X, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -37,28 +37,23 @@ function ExplorePage() {
     setLoading(true);
     const currentPage = reset ? 1 : page;
 
-    let q = supabase.from('photos').select('*');
+    const params = new URLSearchParams({ filter, sort: sortBy, page: String(currentPage), limit: String(PAGE_SIZE) });
+    if (orientation) params.set('orientation', orientation);
+    if (query.trim()) params.set('q', query.trim());
 
-    if (filter === 'featured')    q = q.eq('is_featured', true);
-    if (filter === 'bestseller')  q = q.eq('is_bestseller', true);
-    if (filter === 'limited')     q = q.eq('is_limited', true);
-    if (orientation)              q = q.eq('orientation', orientation);
-    if (query.trim()) {
-      q = q.or(`title.ilike.%${query.trim()}%,photographer.ilike.%${query.trim()}%,country.ilike.%${query.trim()}%,location.ilike.%${query.trim()}%`);
+    let data: Photo[];
+    let more: boolean;
+    try {
+      const res = await api<{ items: Photo[]; hasMore: boolean }>(`/api/photos?${params}`);
+      data = res.items;
+      more = res.hasMore;
+    } catch {
+      setLoading(false);
+      return;
     }
 
-    if (sortBy === 'newest')      q = q.order('created_at', { ascending: false });
-    else if (sortBy === 'popular') q = q.order('view_count', { ascending: false });
-    else if (sortBy === 'price-asc') q = q.order('price_digital');
-    else if (sortBy === 'price-desc') q = q.order('price_digital', { ascending: false });
-
-    q = q.range((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE - 1);
-
-    const { data, error } = await q;
-    if (error || !data) { setLoading(false); return; }
-
     setPhotos(reset ? data : (prev) => [...prev, ...data]);
-    setHasMore(data.length === PAGE_SIZE);
+    setHasMore(more);
     if (reset) setPage(1);
     setLoading(false);
   }, [filter, orientation, query, sortBy, page]);

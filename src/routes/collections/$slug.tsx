@@ -1,36 +1,12 @@
 import { createFileRoute, notFound, Link } from '@tanstack/react-router'
-import { supabase } from '@/lib/supabase'
-import type { Collection, Photo } from '@/lib/supabase'
+import { apiOrNull } from '@/lib/api'
+import type { Collection, Photo } from '@/lib/types'
 import PhotoCard from '@/components/photo-card'
 import { AppImage } from '@/components/ui/app-image'
 import { ArrowLeft } from 'lucide-react'
 
 async function getData(slug: string) {
-  const { data: coll } = await supabase
-    .from('collections')
-    .select('*')
-    .eq('slug', slug)
-    .maybeSingle()
-
-  if (!coll) return null
-
-  const { data: photoCols } = await supabase
-    .from('photo_collections')
-    .select('photo_id')
-    .eq('collection_id', coll.id)
-
-  const photoIds = (photoCols || []).map((r: { photo_id: string }) => r.photo_id)
-  let photos: Photo[] = []
-  if (photoIds.length) {
-    const { data } = await supabase
-      .from('photos')
-      .select('*')
-      .in('id', photoIds)
-      .order('created_at', { ascending: false })
-    photos = (data || []) as Photo[]
-  }
-
-  return { collection: coll as Collection, photos }
+  return apiOrNull<{ collection: Collection; photos: Photo[] }>(`/api/collections/${encodeURIComponent(slug)}`)
 }
 
 export const Route = createFileRoute('/collections/$slug')({

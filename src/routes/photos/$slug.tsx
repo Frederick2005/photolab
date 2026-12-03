@@ -1,44 +1,12 @@
 import { createFileRoute, notFound } from '@tanstack/react-router'
-import { supabase } from '@/lib/supabase'
-import type { Photo, Frame, PrintSize } from '@/lib/supabase'
+import { apiOrNull } from '@/lib/api'
+import type { Photo, Frame, PrintSize, LicenseOption } from '@/lib/types'
 import PhotoDetailClient from '@/components/photo-detail-client'
 
 async function getData(slug: string) {
-  const [photoRes, framesRes, sizesRes] = await Promise.all([
-    supabase.from('photos').select('*').eq('slug', slug).maybeSingle(),
-    supabase.from('frames').select('*').order('sort_order'),
-    supabase.from('print_sizes').select('*').order('sort_order'),
-  ])
-
-  if (!photoRes.data) return null
-
-  const photo = photoRes.data as Photo
-  let related: Photo[] = []
-  if (photo.tags?.length) {
-    const { data } = await supabase
-      .from('photos')
-      .select('*')
-      .neq('id', photo.id)
-      .overlaps('tags', photo.tags)
-      .limit(6)
-    related = (data || []) as Photo[]
-  }
-  if (related.length < 4) {
-    const { data } = await supabase
-      .from('photos')
-      .select('*')
-      .neq('id', photo.id)
-      .order('created_at', { ascending: false })
-      .limit(6 - related.length)
-    related = [...related, ...((data || []) as Photo[])]
-  }
-
-  return {
-    photo,
-    frames: (framesRes.data || []) as Frame[],
-    sizes: (sizesRes.data || []) as PrintSize[],
-    related: related.slice(0, 6),
-  }
+  return apiOrNull<{ photo: Photo; frames: Frame[]; sizes: PrintSize[]; licenses: LicenseOption[]; related: Photo[] }>(
+    `/api/photos/${encodeURIComponent(slug)}`,
+  )
 }
 
 export const Route = createFileRoute('/photos/$slug')({
@@ -93,7 +61,7 @@ function PhotoDetailPage() {
     <>
       <script
         type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
       />
       <PhotoDetailClient {...data} />
     </>

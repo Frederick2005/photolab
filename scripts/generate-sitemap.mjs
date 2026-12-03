@@ -1,4 +1,4 @@
-// Generates public/sitemap.xml from live Supabase data. Run at build/deploy
+// Generates public/sitemap.xml from the Neon database (set SITEMAP_DATABASE_URL or DATABASE_URL). Run at build/deploy
 // time (see package.json "build" script) rather than per-request: the
 // installed TanStack Start version in this project doesn't expose a stable
 // file-based API-route/server-handler primitive yet, and a sitemap doesn't
@@ -6,15 +6,14 @@
 // reasonable and simpler tradeoff. Revisit if/when @tanstack/react-start
 // ships a documented createServerFileRoute (or equivalent) API and you want
 // truly always-fresh sitemap data.
-import { createClient } from '@supabase/supabase-js'
+import { neon } from '@neondatabase/serverless'
 import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, resolve } from 'node:path'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const baseUrl = process.env.VITE_SITE_URL || 'https://luminalibrary.com'
-const supabaseUrl = process.env.VITE_SUPABASE_URL
-const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY
+const databaseUrl = process.env.SITEMAP_DATABASE_URL || process.env.DATABASE_URL
 
 const staticPages = [
   { url: baseUrl, changefreq: 'daily', priority: 1 },
@@ -49,14 +48,15 @@ function toXml(entries) {
 async function main() {
   let entries = staticPages
 
-  if (supabaseUrl && supabaseAnonKey) {
-    const supabase = createClient(supabaseUrl, supabaseAnonKey)
+  if (databaseUrl) {
+    const sql = neon(databaseUrl)
     try {
-      const [photosRes, collectionsRes, journalRes] = await Promise.all([
-        supabase.from('photos').select('slug, updated_at, created_at').order('updated_at', { ascending: false }).limit(500),
-        supabase.from('collections').select('slug, created_at').limit(100),
-        supabase.from('journal_posts').select('slug, published_at, created_at').eq('published', true).limit(100),
+      const [photos, collections, journal] = await Promise.all([
+        sql.query('SELECT slug, updated_at, created_at FROM photos WHERE is_published ORDER BY updated_at DESC LIMIT 500'),
+        sql.query('SELECT slug, created_at FROM collections LIMIT 100'),
+        sql.query('SELECT slug, published_at, created_at FROM journal_posts WHERE published LIMIT 100'),
       ])
+      const photosRes = { data: photos }, collectionsRes = { data: collections }, journalRes = { data: journal }
 
       const photoPages = (photosRes.data || []).map((p) => ({
         url: `${baseUrl}/photos/${p.slug}`,
@@ -82,7 +82,7 @@ async function main() {
       console.warn('[sitemap] Falling back to static pages only:', err.message)
     }
   } else {
-    console.warn('[sitemap] VITE_SUPABASE_URL/VITE_SUPABASE_ANON_KEY not set — writing static pages only.')
+    console.warn('[sitemap] DATABASE_URL not set — writing static pages only.')
   }
 
   const outPath = resolve(__dirname, '../public/sitemap.xml')

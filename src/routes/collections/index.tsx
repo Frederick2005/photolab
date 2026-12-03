@@ -1,12 +1,11 @@
-import { supabase } from '@/lib/supabase';
-import type { Collection } from '@/lib/supabase';
+import { api } from '@/lib/api';
+import type { Collection } from '@/lib/types';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { AppImage } from '@/components/ui/app-image';
 
 
 async function getCollections(): Promise<Collection[]> {
-  const { data } = await supabase.from('collections').select('*').order('sort_order');
-  return (data || []) as Collection[];
+  return (await api<{ items: Collection[] }>('/api/collections')).items;
 }
 
 function CollectionsPage() {

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
-import { supabase } from '@/lib/supabase'
-import type { JournalPost } from '@/lib/supabase'
+import { api } from '@/lib/api'
+import type { JournalPost } from '@/lib/types'
 import { AppImage } from '@/components/ui/app-image'
 import { format } from 'date-fns'
 
@@ -12,12 +12,7 @@ const categoryColors: Record<string, string> = {
 }
 
 async function getPosts(): Promise<JournalPost[]> {
-  const { data } = await supabase
-    .from('journal_posts')
-    .select('*')
-    .eq('published', true)
-    .order('published_at', { ascending: false })
-  return (data || []) as JournalPost[]
+  return (await api<{ items: JournalPost[] }>('/api/journal')).items
 }
 
 export const Route = createFileRoute('/journal/')({
