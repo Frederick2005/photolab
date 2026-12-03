@@ -93,6 +93,14 @@ export function clientIp(request: Request): string {
   return request.headers.get('cf-connecting-ip') ?? 'unknown'
 }
 
+/** Rate-limit key: IPv6 clients are grouped by /64 (one household/device can own billions of addresses). */
+export function rateKey(request: Request): string {
+  const ip = clientIp(request)
+  if (!ip.includes(':')) return ip
+  const groups = ip.split('::')[0].split(':')
+  return groups.slice(0, 4).join(':') + '::/64'
+}
+
 /**
  * Defence in depth against cross-site request forgery. Our APIs authenticate with
  * an Authorization header (not cookies), which a malicious site cannot attach, but
@@ -125,7 +133,7 @@ export function handler(fn: (ctx: Ctx) => Promise<Response | unknown> | Response
       if (!opts.crossOrigin) assertSameOrigin(ctx.request)
       if (opts.limiter !== 'none') {
         const kind = opts.limiter ?? 'public'
-        if (!(await withinRateLimit(kind, clientIp(ctx.request)))) {
+        if (!(await withinRateLimit(kind, rateKey(ctx.request)))) {
           return json({ error: 'Too many requests. Please slow down and try again shortly.' }, { status: 429, headers: { 'retry-after': '30' } })
         }
       }

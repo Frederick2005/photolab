@@ -22,8 +22,9 @@ export const Route = createFileRoute('/api/admin/photos/')({
 
       POST: handler(async ({ request }) => {
         const admin = await requireAdmin(request)
-        const { category_id, collection_id, ...fields } = await readJson(request, photoCreateSchema)
-        const id = crypto.randomUUID()
+        const { category_id, collection_id, id: givenId, ...fields } = await readJson(request, photoCreateSchema)
+        const id = givenId ?? crypto.randomUUID()
+        if (fields.original_key && !fields.original_key.startsWith(`originals/${id}/`)) throw new HttpError(400, 'Original file does not belong to this photo.')
         const slug = fields.slug ?? `${slugify(fields.title)}-${id.slice(0, 6)}`
         const insert = buildInsert('photos', { ...fields, id, slug })
 

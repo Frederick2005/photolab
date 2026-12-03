@@ -44,17 +44,27 @@ export const Route = createFileRoute('/api/admin/upload')({
         const form = await request.formData().catch(() => {
           throw new HttpError(400, 'Expected a multipart form upload.')
         })
+        const existingId = form.get('photoId')
         const display = await pick(form, 'display', MAX_DISPLAY, true)
-        if (!display) throw new HttpError(400, 'A display image is required.')
         const thumb = await pick(form, 'thumb', MAX_DISPLAY, true)
         const original = await pick(form, 'original', MAX_ORIGINAL, false)
+        // `photoId` lets the admin attach/replace the paid full-resolution file of a photo that already exists.
+        if (typeof existingId === 'string' && existingId) {
+          if (!/^[0-9a-f-]{36}$/.test(existingId)) throw new HttpError(400, 'Invalid photo id.')
+          if (!original || display || thumb) throw new HttpError(400, 'Send only the original file when updating an existing photo.')
+        } else if (!display) {
+          throw new HttpError(400, 'A display image is required.')
+        }
 
         const bucket = await getBucket()
-        const photoId = crypto.randomUUID()
+        const photoId = typeof existingId === 'string' && existingId ? existingId : crypto.randomUUID()
         const cache = 'public, max-age=31536000, immutable'
 
-        const displayKey = publicKey(photoId, `display.${TYPES[display.type]}`)
-        await bucket.put(displayKey, display.bytes, { httpMetadata: { contentType: display.type, cacheControl: cache } })
+        let displayKey: string | null = null
+        if (display) {
+          displayKey = publicKey(photoId, `display.${TYPES[display.type]}`)
+          await bucket.put(displayKey, display.bytes, { httpMetadata: { contentType: display.type, cacheControl: cache } })
+        }
 
         let thumbUrl: string | null = null
         if (thumb) {
@@ -70,7 +80,7 @@ export const Route = createFileRoute('/api/admin/upload')({
           await bucket.put(origKey, original.bytes, { httpMetadata: { contentType: original.type } })
         }
 
-        return json({ photoId, image_url: mediaUrl(displayKey), thumb_url: thumbUrl ?? mediaUrl(displayKey), original_key: origKey }, { status: 201 })
+        return json({ photoId, image_url: displayKey ? mediaUrl(displayKey) : null, thumb_url: thumbUrl ?? (displayKey ? mediaUrl(displayKey) : null), original_key: origKey }, { status: 201 })
       }, { limiter: 'strict' }),
     },
   },

@@ -10,11 +10,11 @@ export const Route = createFileRoute('/api/newsletter')({
     handlers: {
       POST: handler(async ({ request }) => {
         const { email } = await readJson(request, schema)
-        // Idempotent: re-subscribing is a success and clears any earlier unsubscribe.
+        // Idempotent. An unauthenticated call must never undo someone's unsubscribe, so existing rows are left alone.
         // The response never reveals whether the address was already on the list.
         await query(
           `INSERT INTO newsletter_subscribers (email) VALUES ($1)
-           ON CONFLICT ((lower(email))) DO UPDATE SET unsubscribed_at = NULL`,
+           ON CONFLICT ((lower(email))) DO NOTHING`,
           [email],
         )
         return json({ ok: true })

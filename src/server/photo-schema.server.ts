@@ -2,17 +2,23 @@ import { z } from 'zod'
 
 const optText = (max: number) => z.string().trim().max(max).nullish()
 
+/** Image URLs must point at our own media route or an https URL — never javascript:, data:, etc. */
+const mediaUrl = z.string().trim().min(1).max(2000).refine((u) => /^\/api\/media\/[\w./-]+$/.test(u) && !u.includes('..') || /^https:\/\//.test(u), 'Image URL must be an uploaded file or an https link')
+const optMediaUrl = mediaUrl.nullish()
+/** Originals live only under originals/<uuid>/..., so an admin can't point a photo at some other file. */
+const originalKeySchema = z.string().trim().regex(/^originals\/[0-9a-f-]{36}\/[\w.-]+$/, 'Invalid original file key').nullish()
+
 /** Every photo field an admin may set. Anything not listed here is ignored (no mass assignment). */
 export const photoFieldsSchema = z.object({
   title: z.string().trim().min(1, 'Title is required').max(200),
   slug: z.string().trim().toLowerCase().max(200).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Slug may only use a-z, 0-9 and dashes').optional(),
   description: optText(5000),
   photographer: z.string().trim().min(1).max(200).optional(),
-  image_url: z.string().trim().min(1).max(2000),
-  thumb_url: optText(2000),
-  medium_url: optText(2000),
-  watermark_url: optText(2000),
-  original_key: optText(500),
+  image_url: mediaUrl,
+  thumb_url: optMediaUrl,
+  medium_url: optMediaUrl,
+  watermark_url: optMediaUrl,
+  original_key: originalKeySchema,
   width: z.number().int().positive().nullish(),
   height: z.number().int().positive().nullish(),
   orientation: z.enum(['landscape', 'portrait', 'square']).nullish(),
@@ -45,6 +51,8 @@ export const photoFieldsSchema = z.object({
 })
 
 export const photoCreateSchema = photoFieldsSchema.extend({
+  /** The id the upload endpoint returned, so the row id and its R2 folder match. */
+  id: z.string().uuid().optional(),
   category_id: z.string().uuid().nullish(),
   collection_id: z.string().uuid().nullish(),
 })

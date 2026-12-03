@@ -74,7 +74,7 @@ export const Route = createFileRoute('/api/webhooks/flutterwave')({
             return o
           })
         } catch (err: any) {
-          if (err?.code === '23514') {
+          if (err?.code === '23514' && err?.constraint === 'photos_edition_not_oversold') {
             // Edition sold out between checkout and payment. Money was taken -> flag for a manual refund.
             console.error(`[webhook] NEEDS REFUND: edition oversold for order ${order.id}`)
             await query(`UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending'`, [order.id])

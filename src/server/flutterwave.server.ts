@@ -20,9 +20,12 @@ async function flw(path: string, init: RequestInit = {}) {
 export async function getUsdToUgxRate(): Promise<number> {
   try {
     const data = await flw('/rates?from=USD&to=UGX&amount=1')
-    if (data.status === 'success' && data.data?.rate) return Math.round(data.data.rate)
-  } catch {
-    /* use fallback */
+    const rate = Math.round(Number(data?.data?.rate))
+    // Sanity bounds: a wildly wrong rate would under- or over-charge every customer.
+    if (data.status === 'success' && rate >= FALLBACK_USD_UGX * 0.8 && rate <= FALLBACK_USD_UGX * 1.2) return rate
+    console.error('[flutterwave] rate missing or outside expected range, using fallback:', data?.data?.rate)
+  } catch (err) {
+    console.error('[flutterwave] rate lookup failed, using fallback', err)
   }
   return FALLBACK_USD_UGX
 }

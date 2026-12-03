@@ -22,10 +22,29 @@ function fileKeys(photo: { image_url?: string | null; thumb_url?: string | null;
 export const Route = createFileRoute('/api/admin/photos/$id')({
   server: {
     handlers: {
+      // Everything the edit form needs, including drafts and the photo's current category/collection.
+      GET: handler(async ({ request, params }) => {
+        await requireAdmin(request)
+        const id = idSchema.parse(params.id)
+        const photo = await queryOne<any>(
+          `SELECT id, slug, title, description, photographer, image_url, thumb_url, width, height, orientation, camera, lens, iso,
+                  shutter_speed, aperture, focal_length, taken_at::text AS taken_at, location, country, price_digital::float8 AS price_digital,
+                  price_print::float8 AS price_print, is_featured, is_bestseller, is_limited, edition_size, edition_sold,
+                  print_available, download_available, is_published, alt_text, tags, copyright, (original_key IS NOT NULL) AS has_original,
+                  (SELECT category_id FROM photo_categories WHERE photo_id = photos.id LIMIT 1) AS category_id,
+                  (SELECT collection_id FROM photo_collections WHERE photo_id = photos.id LIMIT 1) AS collection_id
+             FROM photos WHERE id = $1`,
+          [id],
+        )
+        if (!photo) throw new HttpError(404, 'Photo not found')
+        return json({ photo })
+      }, { limiter: 'strict' }),
+
       PATCH: handler(async ({ request, params }) => {
         const admin = await requireAdmin(request)
         const id = idSchema.parse(params.id)
-        const { category_id, collection_id, ...fields } = await readJson(request, photoUpdateSchema)
+        const { category_id, collection_id, id: _ignored, ...fields } = await readJson(request, photoUpdateSchema)
+        if (fields.original_key && !fields.original_key.startsWith(`originals/${id}/`)) throw new HttpError(400, 'Original file does not belong to this photo.')
         const update = buildUpdate('photos', id, fields)
 
         try {
@@ -58,7 +77,16 @@ export const Route = createFileRoute('/api/admin/photos/$id')({
         const photo = await queryOne<any>(`SELECT title, image_url, thumb_url, medium_url, original_key FROM photos WHERE id = $1`, [id])
         if (!photo) throw new HttpError(404, 'Photo not found')
 
-        // Past orders keep working: order_items snapshot the title/thumbnail and just lose the photo link.
+        // A photo someone has bought keeps its files (they still need to download it): hide it instead of deleting.
+        const sold = await queryOne<{ n: number }>(`SELECT count(*)::int AS n FROM order_items WHERE photo_id = $1`, [id])
+        if ((sold?.n ?? 0) > 0) {
+          await transaction(async (q) => {
+            await q(`UPDATE photos SET is_published = false, is_featured = false WHERE id = $1`, [id])
+            await audit(q, admin.id, 'photo.unpublish_instead_of_delete', 'photo', id, { title: photo.title, order_lines: sold!.n })
+          })
+          return json({ ok: true, unpublished: true, message: 'This photo has been bought, so it was hidden from the site instead of deleted.' })
+        }
+
         await transaction(async (q) => {
           await q(`DELETE FROM photos WHERE id = $1`, [id])
           await audit(q, admin.id, 'photo.delete', 'photo', id, { title: photo.title })

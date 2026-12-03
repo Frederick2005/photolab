@@ -1,11 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { z } from 'zod'
 import { handler, json, readJson, HttpError } from '@/server/http.server'
-import { query, transaction } from '@/server/db.server'
+import { query, queryOne, transaction } from '@/server/db.server'
 import { requireUser } from '@/server/auth.server'
 import { env } from '@/server/env.server'
 import { cartItemSchema, priceCart, centsToDecimal, MAX_ITEMS_PER_ORDER } from '@/server/pricing.server'
 import { chargeMobileMoney, getUsdToUgxRate } from '@/server/flutterwave.server'
+import { withinRateLimit } from '@/server/ratelimit.server'
+
+const MAX_PENDING_ORDERS = 3
 
 const schema = z.object({
   items: z.array(cartItemSchema).min(1).max(MAX_ITEMS_PER_ORDER),
@@ -27,6 +30,18 @@ export const Route = createFileRoute('/api/checkout/')({
       POST: handler(async ({ request }) => {
         const user = await requireUser(request)
         const input = await readJson(request, schema)
+
+        // Per-user limits: every charge sends a payment prompt to a real handset, so don't let one account spam them.
+        if (!(await withinRateLimit('strict', `checkout-user:${user.id}`))) {
+          throw new HttpError(429, 'Too many checkout attempts. Please wait a minute and try again.')
+        }
+        const open = await queryOne<{ n: number }>(
+          `SELECT count(*)::int AS n FROM orders WHERE user_id = $1 AND status = 'pending' AND created_at > now() - interval '30 minutes'`,
+          [user.id],
+        )
+        if ((open?.n ?? 0) >= MAX_PENDING_ORDERS) {
+          throw new HttpError(429, 'You already have payments waiting for approval. Please approve or wait for them to expire before trying again.')
+        }
 
         const priced = await priceCart(input.items)
 
@@ -83,10 +98,11 @@ export const Route = createFileRoute('/api/checkout/')({
 
         if (!charge || charge.status !== 'success') {
           await query(`UPDATE orders SET status = 'failed' WHERE id = $1 AND status = 'pending'`, [order.id])
-          throw new HttpError(400, charge?.message || 'The mobile money charge could not be started. Please try again.')
+          if (charge) console.error('[checkout] Flutterwave declined the charge', charge.message)
+          throw new HttpError(400, 'The mobile money charge could not be started. Please check the number and try again.')
         }
 
-        return json({ orderId: order.id, orderNumber: order.order_number, txRef, rate, flwResponse: charge })
+        return json({ orderId: order.id, orderNumber: order.order_number, txRef, rate, message: 'Approve the payment prompt on your phone.' })
       }, { limiter: 'strict' }),
     },
   },

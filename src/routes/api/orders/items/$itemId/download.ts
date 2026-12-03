@@ -30,11 +30,6 @@ export const Route = createFileRoute('/api/orders/items/$itemId/download')({
         if (!PAID_STATUSES.includes(row.status)) throw new HttpError(403, 'Payment has not been confirmed for this order yet.')
         if (row.product_type !== 'digital') throw new HttpError(400, 'Only digital items can be downloaded.')
 
-        const used = await queryOne<{ n: string }>(`SELECT count(*)::text AS n FROM download_log WHERE order_item_id = $1`, [itemId])
-        if (Number(used?.n ?? 0) >= MAX_DOWNLOADS_PER_ITEM) {
-          throw new HttpError(429, 'Download limit reached for this item. Please contact support.', 'download_limit')
-        }
-
         let body: ReadableStream | null = null
         let contentType = 'application/octet-stream'
         let contentLength: string | null = null
@@ -59,7 +54,17 @@ export const Route = createFileRoute('/api/orders/items/$itemId/download')({
           throw new HttpError(404, 'No file available for this item.')
         }
 
-        await query(`INSERT INTO download_log (order_item_id, user_id, ip_address) VALUES ($1, $2, $3)`, [itemId, user.id, clientIp(request)])
+        // Claim a download slot atomically (check + insert in one statement) so parallel requests can't exceed the cap.
+        const claimed = await queryOne<{ id: string }>(
+          `INSERT INTO download_log (order_item_id, user_id, ip_address)
+           SELECT $1, $2, $3 WHERE (SELECT count(*) FROM download_log WHERE order_item_id = $1) < $4
+           RETURNING id`,
+          [itemId, user.id, clientIp(request), MAX_DOWNLOADS_PER_ITEM],
+        )
+        if (!claimed) {
+          await body?.cancel().catch(() => {})
+          throw new HttpError(429, 'Download limit reached for this item. Please contact support.', 'download_limit')
+        }
 
         const ext = contentType.includes('png') ? 'png' : contentType.includes('webp') ? 'webp' : contentType.includes('tiff') ? 'tif' : 'jpg'
         const filename = `${String(row.title ?? 'photo').replace(/[^a-zA-Z0-9]+/g, '_').slice(0, 80) || 'photo'}.${ext}`
