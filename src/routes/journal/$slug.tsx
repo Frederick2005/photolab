@@ -1,17 +1,12 @@
 import { createFileRoute, notFound, Link } from '@tanstack/react-router'
-import { supabase } from '@/lib/supabase'
+import { apiOrNull } from '@/lib/api'
 import { AppImage } from '@/components/ui/app-image'
 import { ArrowLeft } from 'lucide-react'
 import { format } from 'date-fns'
 
 async function getPost(slug: string) {
-  const { data } = await supabase
-    .from('journal_posts')
-    .select('*')
-    .eq('slug', slug)
-    .eq('published', true)
-    .maybeSingle()
-  return data
+  const d = await apiOrNull<{ post: any }>(`/api/journal/${encodeURIComponent(slug)}`)
+  return d?.post ?? null
 }
 
 export const Route = createFileRoute('/journal/$slug')({

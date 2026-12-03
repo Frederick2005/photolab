@@ -9,6 +9,7 @@ const listSchema = z.object({
   q: z.string().trim().max(100).optional(),
   sort: z.enum(['newest', 'popular', 'price-asc', 'price-desc']).default('newest'),
   print: z.enum(['1']).optional(),
+  download: z.enum(['1']).optional(),
   page: z.coerce.number().int().min(1).max(500).default(1),
   limit: z.coerce.number().int().min(1).max(60).default(24),
 })
@@ -37,6 +38,7 @@ export const Route = createFileRoute('/api/photos/')({
         if (p.filter === 'bestseller') where.push('is_bestseller')
         if (p.filter === 'limited') where.push('is_limited')
         if (p.print) where.push('print_available')
+        if (p.download) where.push('download_available')
         if (p.orientation) where.push(`orientation = ${bind(p.orientation)}`)
         if (p.q) {
           // Escape LIKE wildcards so "100%" or "a_b" are searched literally.

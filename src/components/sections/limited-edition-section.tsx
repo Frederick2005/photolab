@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { AppImage } from '@/components/ui/app-image';
 import { Award, ArrowRight } from 'lucide-react';
-import type { Photo } from '@/lib/supabase';
+import type { Photo } from '@/lib/types';
 
 type Props = { photos: Photo[] };
 

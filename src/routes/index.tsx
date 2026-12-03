@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { supabase } from '@/lib/supabase';
-import type { Photo, Collection, JournalPost } from '@/lib/supabase';
+import { api } from '@/lib/api';
+import type { Photo, Collection, JournalPost } from '@/lib/types';
 import HeroSection from '@/components/sections/hero-section';
 import FeaturedSection from '@/components/sections/featured-section';
 import CollectionsSection from '@/components/sections/collections-section';
@@ -17,23 +17,10 @@ export const Route = createFileRoute('/')({
 });
 
 async function getData() {
-  const [featuredRes, collectionsRes, bestsellersRes, limitedRes, journalRes, heroRes] = await Promise.all([
-    supabase.from('photos').select('*').eq('is_featured', true).order('created_at', { ascending: false }).limit(8),
-    supabase.from('collections').select('*').order('sort_order').limit(8),
-    supabase.from('photos').select('*').eq('is_bestseller', true).order('view_count', { ascending: false }).limit(6),
-    supabase.from('photos').select('*').eq('is_limited', true).order('created_at', { ascending: false }).limit(4),
-    supabase.from('journal_posts').select('*').eq('published', true).order('published_at', { ascending: false }).limit(3),
-    supabase.from('photos').select('*').eq('is_featured', true).order('view_count', { ascending: false }).limit(1),
-  ]);
-
-  return {
-    featured: (featuredRes.data || []) as Photo[],
-    collections: (collectionsRes.data || []) as Collection[],
-    bestsellers: (bestsellersRes.data || []) as Photo[],
-    limited: (limitedRes.data || []) as Photo[],
-    journal: (journalRes.data || []) as JournalPost[],
-    hero: (heroRes.data?.[0] || null) as Photo | null,
-  };
+  const d = await api<{
+    featured: Photo[]; collections: Collection[]; bestsellers: Photo[]; limited: Photo[]; journal: JournalPost[]; hero: Photo | null
+  }>('/api/home');
+  return d;
 }
 
 function HomePage() {

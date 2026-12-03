@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { createFileRoute } from '@tanstack/react-router';
+import { api } from '@/lib/api';
 import { Mail, MapPin, Clock, MessageSquare, Loader2, Check } from 'lucide-react';
 
 export const Route = createFileRoute('/contact')({
@@ -23,21 +24,7 @@ function ContactPage() {
     setErrorMsg('');
 
     try {
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-      const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-      const res = await fetch(`${supabaseUrl}/functions/v1/contact-form`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${supabaseAnonKey}`,
-        },
-        body: JSON.stringify(form),
-      });
-
-      if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || 'Failed to submit form');
-      }
+      await api('/api/contact', { body: form });
 
       setStatus('success');
     } catch (err: any) {

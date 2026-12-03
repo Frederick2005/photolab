@@ -1,10 +1,3 @@
-import { createClient } from '@supabase/supabase-js'
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || ''
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || ''
-
-export const supabase = createClient(supabaseUrl, supabaseAnonKey)
-
 export type Photo = {
   id: string
   slug: string
@@ -96,4 +89,11 @@ export type JournalPost = {
   published: boolean
   published_at: string | null
   created_at: string
+}
+
+export type LicenseOption = {
+  slug: string
+  name: string
+  description: string | null
+  price_modifier: number
 }

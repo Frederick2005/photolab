@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import { createFileRoute, useNavigate, Link } from '@tanstack/react-router'
 import { useAuth } from '@/lib/auth-context'
-import { supabase } from '@/lib/supabase'
-import type { Photo, Category, Collection } from '@/lib/supabase'
+import { api } from '@/lib/api'
+import type { Photo, Category, Collection } from '@/lib/types'
 import { AppImage } from '@/components/ui/app-image'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -70,18 +70,24 @@ function AdminPage() {
 
   useEffect(() => {
     Promise.all([
-      supabase.from('categories').select('*').order('sort_order'),
-      supabase.from('collections').select('*').order('sort_order'),
-    ]).then(([catRes, colRes]) => {
-      setCategories((catRes.data || []) as Category[])
-      setCollections((colRes.data || []) as Collection[])
-    })
+      api<{ items: Category[] }>('/api/categories'),
+      api<{ items: Collection[] }>('/api/collections'),
+    ])
+      .then(([catRes, colRes]) => {
+        setCategories(catRes.items)
+        setCollections(colRes.items)
+      })
+      .catch(() => {})
   }, [])
 
   const loadPhotos = useCallback(async () => {
     setPhotosLoading(true)
-    const { data } = await supabase.from('photos').select('*').order('created_at', { ascending: false }).limit(60)
-    setPhotos((data || []) as Photo[])
+    try {
+      const r = await api<{ items: Photo[] }>('/api/admin/photos', { auth: true })
+      setPhotos(r.items)
+    } catch {
+      setPhotos([])
+    }
     setPhotosLoading(false)
   }, [])
 
@@ -124,33 +130,26 @@ function AdminPage() {
 
     setSubmitting(true)
     try {
-      // 1. Upload the file to the public "photos" storage bucket.
-      const ext = file.name.split('.').pop() || 'jpg'
-      const path = `${form.slug}-${Date.now()}.${ext}`
-      const { error: uploadError } = await supabase.storage.from('photos').upload(path, file, {
-        cacheControl: '31536000',
-        upsert: false,
-      })
-      if (uploadError) throw new Error(uploadError.message)
+      // 1. Upload the image to R2 through the API (the server checks the real file type).
+      const upload = new FormData()
+      upload.set('display', file)
+      const uploaded = await api<{ image_url: string; thumb_url: string }>('/api/admin/upload', { auth: true, form: upload })
 
-      const { data: publicUrlData } = supabase.storage.from('photos').getPublicUrl(path)
-      const imageUrl = publicUrlData.publicUrl
-
-      // 2. Insert the photo row. RLS only allows this for admins (is_admin()
-      // policy) — see supabase/migrations/20260901000000_add_admin_role_and_storage.sql.
+      // 2. Create the photo row (and its category/collection links) in one server call.
       const tags = form.tags
         .split(',')
         .map((t) => t.trim())
         .filter(Boolean)
 
-      const { data: inserted, error: insertError } = await supabase
-        .from('photos')
-        .insert({
+      await api('/api/admin/photos', {
+        auth: true,
+        body: {
           slug: form.slug.trim(),
           title: form.title.trim(),
           description: form.description.trim() || null,
           photographer: form.photographer.trim() || 'Oscar Kamage',
-          image_url: imageUrl,
+          image_url: uploaded.image_url,
+          thumb_url: uploaded.thumb_url,
           orientation: form.orientation,
           price_digital: Number(form.price_digital) || 0,
           price_print: Number(form.price_print) || 0,
@@ -162,17 +161,10 @@ function AdminPage() {
           download_available: form.download_available,
           alt_text: form.alt_text.trim() || form.title.trim(),
           tags,
-        })
-        .select('id')
-        .single()
-
-      if (insertError) throw new Error(insertError.message)
-
-      // 3. Link to the chosen category (and collection, if chosen).
-      await supabase.from('photo_categories').insert({ photo_id: inserted.id, category_id: form.category_id })
-      if (form.collection_id) {
-        await supabase.from('photo_collections').insert({ photo_id: inserted.id, collection_id: form.collection_id })
-      }
+          category_id: form.category_id,
+          collection_id: form.collection_id || null,
+        },
+      })
 
       setSuccess(`"${form.title}" uploaded.`)
       setForm(EMPTY_FORM)
@@ -189,9 +181,11 @@ function AdminPage() {
   async function handleDelete(photo: Photo) {
     if (!confirm(`Delete "${photo.title}"? This cannot be undone.`)) return
     setDeletingId(photo.id)
-    const { error: deleteError } = await supabase.from('photos').delete().eq('id', photo.id)
-    if (!deleteError) {
+    try {
+      await api(`/api/admin/photos/${encodeURIComponent(photo.id)}`, { method: 'DELETE', auth: true })
       setPhotos((prev) => prev.filter((p) => p.id !== photo.id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delete failed.')
     }
     setDeletingId(null)
   }

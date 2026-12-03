@@ -1,16 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { supabase } from '@/lib/supabase'
-import type { Photo } from '@/lib/supabase'
+import { api } from '@/lib/api'
+import type { Photo } from '@/lib/types'
 import PhotoCard from '@/components/photo-card'
 import { Download } from 'lucide-react'
 
 async function getPhotos(): Promise<Photo[]> {
-  const { data } = await supabase
-    .from('photos')
-    .select('*')
-    .eq('download_available', true)
-    .order('view_count', { ascending: false })
-  return (data || []) as Photo[]
+  return (await api<{ items: Photo[] }>('/api/photos?download=1&sort=popular&limit=60')).items
 }
 
 export const Route = createFileRoute('/downloads')({

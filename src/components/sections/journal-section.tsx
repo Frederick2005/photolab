@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router';
 import { AppImage } from '@/components/ui/app-image';
 import { ArrowRight } from 'lucide-react';
-import type { JournalPost } from '@/lib/supabase';
+import type { JournalPost } from '@/lib/types';
 import { format } from 'date-fns';
 
 type Props = { posts: JournalPost[] };

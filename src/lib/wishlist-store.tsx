@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback } from 'react'
-import { supabase } from '@/lib/supabase'
+import { api } from '@/lib/api'
 import { useAuth } from '@/lib/auth-context'
 
 type WishlistItem = {
@@ -40,16 +40,12 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
       return
     }
 
-    const { data } = await supabase
-      .from('wishlist_items')
-      .select(`
-        id, photo_id,
-        photos ( slug, title, photographer, image_url, thumb_url, price_digital, price_print, orientation )
-      `)
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-
-    setItems((data || []) as unknown as WishlistItem[])
+    try {
+      const res = await api<{ items: WishlistItem[] }>('/api/wishlist', { auth: true })
+      setItems(res.items)
+    } catch {
+      setItems([])
+    }
     setLoading(false)
   }, [user])
 
@@ -61,30 +57,28 @@ export function WishlistProvider({ children }: { children: React.ReactNode }) {
     if (!user) return
 
     const existing = items.find((i) => i.photo_id === photoId)
-    if (existing) {
-      await supabase.from('wishlist_items').delete().eq('id', existing.id)
-      setItems((prev) => prev.filter((i) => i.photo_id !== photoId))
-    } else {
-      const { data } = await supabase
-        .from('wishlist_items')
-        .insert({ user_id: user.id, photo_id: photoId })
-        .select(`
-          id, photo_id,
-          photos ( slug, title, photographer, image_url, thumb_url, price_digital, price_print, orientation )
-        `)
-        .maybeSingle()
-
-      if (data) {
-        setItems((prev) => [data as unknown as WishlistItem, ...prev])
+    try {
+      if (existing) {
+        setItems((prev) => prev.filter((i) => i.photo_id !== photoId))
+        await api(`/api/wishlist/${encodeURIComponent(photoId)}`, { method: 'DELETE', auth: true })
+      } else {
+        const res = await api<{ item: WishlistItem }>('/api/wishlist', { auth: true, body: { photoId } })
+        setItems((prev) => [res.item, ...prev.filter((i) => i.photo_id !== photoId)])
       }
+    } catch {
+      fetchWishlist() // resync with the server if the change did not go through
     }
-  }, [user, items])
+  }, [user, items, fetchWishlist])
 
   const remove = useCallback(async (photoId: string) => {
     if (!user) return
-    await supabase.from('wishlist_items').delete().eq('photo_id', photoId).eq('user_id', user.id)
     setItems((prev) => prev.filter((i) => i.photo_id !== photoId))
-  }, [user])
+    try {
+      await api(`/api/wishlist/${encodeURIComponent(photoId)}`, { method: 'DELETE', auth: true })
+    } catch {
+      fetchWishlist()
+    }
+  }, [user, fetchWishlist])
 
   const photoIds = new Set(items.map((i) => i.photo_id))
   const isWishlisted = useCallback((photoId: string) => photoIds.has(photoId), [photoIds])

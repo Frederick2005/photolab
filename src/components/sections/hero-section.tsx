@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { AppImage } from '@/components/ui/app-image';
 import { Link } from '@tanstack/react-router';
 import { ArrowRight, ChevronDown } from 'lucide-react';
-import type { Photo } from '@/lib/supabase';
+import type { Photo } from '@/lib/types';
 
 const heroImages = [
   'https://images.pexels.com/photos/1933239/pexels-photo-1933239.jpeg',

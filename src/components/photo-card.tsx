@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router';
 import { Heart, Eye, Award } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useWishlist } from '@/lib/wishlist-store';
-import type { Photo } from '@/lib/supabase';
+import type { Photo } from '@/lib/types';
 
 type Props = {
   photo: Photo;

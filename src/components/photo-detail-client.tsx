@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import { api } from '@/lib/api';
 import { AppImage } from '@/components/ui/app-image';
 import { Link } from '@tanstack/react-router';
 import { useCart } from '@/lib/cart-store';
 import { useWishlist } from '@/lib/wishlist-store';
-import type { Photo, Frame, PrintSize } from '@/lib/supabase';
+import type { Photo, Frame, PrintSize, LicenseOption } from '@/lib/types';
 import PhotoCard from '@/components/photo-card';
 import {
   ShoppingBag, Heart, ZoomIn, MapPin, Camera, Aperture, Clock, Layers,
@@ -15,6 +16,7 @@ type Props = {
   photo: Photo;
   frames: Frame[];
   sizes: PrintSize[];
+  licenses?: LicenseOption[];
   related: Photo[];
 };
 
@@ -31,7 +33,7 @@ const LICENSE_OPTS = [
   { value: 'editorial', label: 'Editorial License', price: 49, desc: 'For editorial and journalistic use.' },
 ];
 
-export default function PhotoDetailClient({ photo, frames, sizes, related }: Props) {
+export default function PhotoDetailClient({ photo, frames, sizes, licenses, related }: Props) {
   const { addItem } = useCart();
   const { toggle, isWishlisted } = useWishlist();
   const [tab, setTab] = useState<'digital' | 'print'>('print');
@@ -54,7 +56,15 @@ export default function PhotoDetailClient({ photo, frames, sizes, related }: Pro
   }
   const [imgLoaded, setImgLoaded] = useState(false);
 
-  const licenseOpt = LICENSE_OPTS.find((l) => l.value === license)!;
+  const licenseOpts = licenses?.length
+    ? licenses.map((l) => ({ value: l.slug, label: l.name, price: l.price_modifier, desc: l.description ?? '' }))
+    : LICENSE_OPTS;
+  const licenseOpt = licenseOpts.find((l) => l.value === license) ?? licenseOpts[0];
+
+  // Count the view once per page load (fire-and-forget; failures are irrelevant to the visitor).
+  useEffect(() => {
+    api(`/api/photos/${encodeURIComponent(photo.slug)}/view`, { method: 'POST' }).catch(() => {});
+  }, [photo.slug]);
   const printPrice = photo.price_print + (selectedFrame?.price_modifier || 0) + (selectedSize?.price_modifier || 0);
   const digitalPrice = photo.price_digital + licenseOpt.price;
 
@@ -390,7 +400,7 @@ export default function PhotoDetailClient({ photo, frames, sizes, related }: Pro
                 <div>
                   <p className="text-sm font-semibold mb-2.5">License Type</p>
                   <div className="space-y-2">
-                    {LICENSE_OPTS.map((opt) => (
+                    {licenseOpts.map((opt) => (
                       <button
                         key={opt.value}
                         onClick={() => setLicense(opt.value)}

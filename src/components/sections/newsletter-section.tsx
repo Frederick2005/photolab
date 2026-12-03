@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { api } from '@/lib/api';
 import { Mail, Loader2, Check } from 'lucide-react';
 
 export default function NewsletterSection() {
@@ -12,19 +12,12 @@ export default function NewsletterSection() {
     if (!email.includes('@')) return;
     setStatus('loading');
 
-    const { error } = await supabase
-      .from('newsletter_subscribers')
-      .insert({ email });
-
-    if (error) {
-      if (error.code === '23505') {
-        setStatus('success');
-      } else {
-        setStatus('error');
-        setErrorMsg('Something went wrong. Please try again.');
-      }
-    } else {
+    try {
+      await api('/api/newsletter', { body: { email } });
       setStatus('success');
+    } catch (err: any) {
+      setStatus('error');
+      setErrorMsg(err?.message || 'Something went wrong. Please try again.');
     }
   }
 

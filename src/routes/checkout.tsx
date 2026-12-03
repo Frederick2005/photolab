@@ -3,7 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router';
 import { z } from 'zod';
 import { useCart } from '@/lib/cart-store';
 import { useAuth } from '@/lib/auth-context';
-import { supabase } from '@/lib/supabase';
+import { api, ApiError } from '@/lib/api';
 import { Loader2, ShoppingBag, Check, ArrowLeft, Mail, Smartphone, MapPin, Clock } from 'lucide-react';
 import { Link } from '@tanstack/react-router';
 import { cn } from '@/lib/utils';
@@ -48,14 +48,14 @@ function CheckoutPage() {
 
     const poll = async () => {
       attempts++;
-      const { data: order, error } = await supabase
-        .from('orders')
-        .select('id, status')
-        .eq('id', orderIdParam)
-        .eq('user_id', user.id)
-        .maybeSingle();
+      let order: { id: string; status: string } | null = null;
+      try {
+        order = (await api<{ order: { id: string; status: string } }>(`/api/orders/${encodeURIComponent(orderIdParam)}`, { auth: true })).order;
+      } catch {
+        order = null;
+      }
 
-      if (error || !order) {
+      if (!order) {
         setState('form');
         setError('Could not verify your order. Please check your account for details.');
         return;
@@ -166,45 +166,27 @@ function CheckoutPage() {
     }
 
     try {
-      const { data: session } = await supabase.auth.getSession();
-      const token = session.session?.access_token;
-
-      const response = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/flutterwave-mobilemoney`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
+      let data: any;
+      try {
+        data = await api('/api/checkout', {
+          auth: true,
+          body: {
             items: items.map((i) => ({
               photoId: i.photoId,
-              title: i.title,
-              photographer: i.photographer,
               productType: i.productType,
               frameId: i.frameId,
               sizeId: i.sizeId,
-              frameName: i.frameName,
-              sizeName: i.sizeName,
               license: i.license,
               quantity: i.quantity,
-              unitPrice: i.unitPrice,
             })),
-            origin: window.location.origin,
             phone: phone.trim(),
             provider: paymentMethod,
-            email: user.email,
-            name: mmName.trim() || user.email,
+            name: mmName.trim() || undefined,
             shippingAddress: hasPrintItems ? shipping : null,
-          }),
-        }
-      );
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        setError(data.error || "Checkout failed. Please try again.");
+          },
+        });
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : 'Network error. Please try again.');
         setState('form');
         return;
       }
@@ -226,12 +208,9 @@ function CheckoutPage() {
           let attempts = 0;
           const poll = async () => {
             attempts++;
-            const { data: order } = await supabase
-              .from('orders')
-              .select('id, status')
-              .eq('id', data.orderId)
-              .eq('user_id', user.id)
-              .maybeSingle();
+            const order = await api<{ order: { status: string } }>(`/api/orders/${encodeURIComponent(data.orderId)}`, { auth: true })
+              .then((r) => r.order)
+              .catch(() => null);
 
             if (order?.status === 'paid') {
               if (!cartClearedRef.current) {
