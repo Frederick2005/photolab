@@ -9,7 +9,10 @@ Copy everything in this folder over your repo (same paths), then:
 2. Run `npm install` (this replaces the Neon packages with `@supabase/supabase-js` and `pg` and refreshes `package-lock.json`; commit the new lock file).
 3. Run `npm run typecheck`, then follow `docs/SETUP.md`.
 
-Changed: package.json, wrangler.jsonc, .env.example, README.md, docs/SETUP.md, src/server.ts, src/server/{env,db,auth}.server.ts,
+Photo storage now uses Supabase Storage (private bucket `photos`, already set up) instead of Cloudflare R2, so no R2/card is needed
+and the `r2_buckets` entry is gone from wrangler.jsonc. Add the Cloudflare secret `SUPABASE_SECRET_KEY`.
+
+Changed: package.json, wrangler.jsonc, .env.example, README.md, docs/SETUP.md, src/server.ts, src/server/{env,db,auth,storage}.server.ts,
 src/lib/{api.ts,auth-context.tsx,neon-auth.ts}, src/routes/{__root,signup,photos/$slug}.tsx
 New: src/lib/supabase.ts, src/routes/reset-password.tsx, src/routes/robots[.]txt.ts, src/routes/sitemap[.]xml.ts,
 public/favicon.svg, supabase/migrations/20261205000000_photolab_supabase_schema.sql

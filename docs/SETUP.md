@@ -18,11 +18,13 @@ Supabase dashboard → **Connect** → **Transaction pooler** (port 6543). It lo
 Change the user from `postgres.<ref>` to **`photolab_app.<ref>`** and put the password from step 1 in. Use the exact host the
 dashboard shows. Do not add `?sslmode=`.
 
-## 3. Cloudflare: bucket and secrets
-1. dash.cloudflare.com → **R2 Object Storage** → **Create bucket** named exactly `oscars-photohub-photos` (public access OFF).
-2. `npx wrangler login`, then:
+## 3. Cloudflare: secrets
+Photos are stored in Supabase Storage (private bucket `photos`, already created), so **no R2 and no card are needed**.
+Add each secret in the Cloudflare dashboard: your Worker → **Settings → Variables and Secrets → Add → type: Secret**
+Or from a terminal (`npx wrangler login`, then):
 ```
 npx wrangler secret put DATABASE_URL              # the string from step 2
+npx wrangler secret put SUPABASE_SECRET_KEY       # Supabase → Project Settings → API Keys → Secret keys (server-only!)
 npx wrangler secret put SITE_URL                  # https://your-domain.com (no trailing slash)
 npx wrangler secret put FLUTTERWAVE_SECRET_KEY    # Flutterwave → Settings → API keys
 npx wrangler secret put FLUTTERWAVE_WEBHOOK_HASH  # any long random text; reuse it in step 6

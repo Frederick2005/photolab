@@ -30,6 +30,17 @@ export const env = {
   get supabaseJwtSecret() {
     return process.env.SUPABASE_JWT_SECRET || ''
   },
+  /**
+   * Server-only Supabase secret key (Dashboard → Project Settings → API Keys → Secret keys; the older
+   * "service_role" key also works). Used only to read and write the private photo bucket. NEVER expose it.
+   */
+  get supabaseSecretKey() {
+    return process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+  },
+  /** Name of the private Supabase Storage bucket that holds photo files. */
+  get storageBucket() {
+    return process.env.STORAGE_BUCKET || 'photos'
+  },
   get flutterwaveSecretKey() {
     return required('FLUTTERWAVE_SECRET_KEY')
   },
