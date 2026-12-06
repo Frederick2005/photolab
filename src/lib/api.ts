@@ -1,4 +1,4 @@
-import { getAccessToken } from '@/lib/neon-auth'
+import { getAccessToken } from '@/lib/supabase'
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public code?: string) {

@@ -15,13 +15,20 @@ function required(name: string): string {
 }
 
 export const env = {
-  /** Postgres connection string for the restricted `photolab_app` role. */
+  /** Postgres connection string for the restricted `photolab_app` role (Supabase pooler, port 6543). */
   get databaseUrl() {
     return required('DATABASE_URL')
   },
-  /** Neon Auth JWKS URL — used to verify the browser's JWT. */
-  get authJwksUrl() {
-    return required('NEON_AUTH_JWKS_URL')
+  /** Supabase project URL, e.g. https://<ref>.supabase.co (a public value; used to verify sign-in tokens). */
+  get supabaseUrl() {
+    return required('SUPABASE_URL').replace(/\/$/, '')
+  },
+  /**
+   * Only for projects still signing tokens with the legacy HS256 "JWT secret".
+   * Leave unset when the project uses JWT signing keys (the default for new projects).
+   */
+  get supabaseJwtSecret() {
+    return process.env.SUPABASE_JWT_SECRET || ''
   },
   get flutterwaveSecretKey() {
     return required('FLUTTERWAVE_SECRET_KEY')

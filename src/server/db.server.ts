@@ -1,12 +1,38 @@
-import { neon, Pool } from '@neondatabase/serverless'
+import { Client, type ClientConfig } from 'pg'
 import { env } from './env.server'
 
 export type Row = Record<string, any>
 
-/** Single parameterised query over Neon's HTTP driver (fast, stateless — ideal for Workers). */
+/**
+ * Connection settings for Supabase's pooler (Supavisor, transaction mode, port 6543).
+ * `sslmode` is stripped from the URL so it cannot override the explicit `ssl` option below:
+ * the connection is encrypted, but the certificate chain is not verified because Supabase
+ * signs with its own CA, which Workers do not trust by default.
+ */
+function config(): ClientConfig {
+  const url = new URL(env.databaseUrl)
+  url.searchParams.delete('sslmode')
+  return { connectionString: url.toString(), ssl: { rejectUnauthorized: false }, connectionTimeoutMillis: 8000 }
+}
+
+/**
+ * Workers cannot share a TCP connection between requests, so every call opens a short-lived
+ * connection through the pooler and closes it again. The pooler makes this cheap.
+ */
+async function withClient<R>(fn: (client: Client) => Promise<R>): Promise<R> {
+  const client = new Client(config())
+  client.on('error', (err) => console.error('[db] connection error', err.message))
+  await client.connect()
+  try {
+    return await fn(client)
+  } finally {
+    await client.end().catch(() => {})
+  }
+}
+
+/** Single parameterised query. */
 export async function query<T = Row>(text: string, params: unknown[] = []): Promise<T[]> {
-  const sql = neon(env.databaseUrl)
-  return (await sql.query(text, params as any[])) as unknown as T[]
+  return withClient(async (client) => (await client.query(text, params as any[])).rows as T[])
 }
 
 export async function queryOne<T = Row>(text: string, params: unknown[] = []): Promise<T | null> {
@@ -22,24 +48,21 @@ export type TxQuery = <T = Row>(text: string, params?: unknown[]) => Promise<T[]
  * edition counts together. Rolls back on any error.
  */
 export async function transaction<R>(fn: (q: TxQuery) => Promise<R>): Promise<R> {
-  const pool = new Pool({ connectionString: env.databaseUrl })
-  const client = await pool.connect()
-  try {
+  return withClient(async (client) => {
     await client.query('BEGIN')
-    const result = await fn(async (text, params = []) => (await client.query(text, params as any[])).rows as any)
-    await client.query('COMMIT')
-    return result
-  } catch (err) {
     try {
-      await client.query('ROLLBACK')
-    } catch {
-      /* connection already gone */
+      const result = await fn(async (text, params = []) => (await client.query(text, params as any[])).rows as any)
+      await client.query('COMMIT')
+      return result
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK')
+      } catch {
+        /* connection already gone */
+      }
+      throw err
     }
-    throw err
-  } finally {
-    client.release()
-    await pool.end()
-  }
+  })
 }
 
 /**

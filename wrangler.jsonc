@@ -5,6 +5,10 @@
   "compatibility_flags": ["nodejs_compat"],
   "main": "src/server.ts",
   "observability": { "enabled": true },
+  // Public values (safe to commit). Secrets are set with `wrangler secret put`, see below.
+  "vars": {
+    "SUPABASE_URL": "https://bjnbvjalrdfhytmwpzqw.supabase.co"
+  },
   // Photo files. `public/…` is served at /api/media/*, `originals/…` is private (paid downloads only).
   "r2_buckets": [{ "binding": "PHOTOS", "bucket_name": "oscars-photohub-photos" }],
   // Per-IP rate limits (Workers Rate Limiting). period must be 10 or 60 seconds.
@@ -12,7 +16,8 @@
     { "name": "RL_PUBLIC", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
     { "name": "RL_STRICT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
   ]
-  // Secrets are NOT stored here. Set them with `wrangler secret put <NAME>`:
-  //   DATABASE_URL, NEON_AUTH_JWKS_URL, FLUTTERWAVE_SECRET_KEY, FLUTTERWAVE_WEBHOOK_HASH,
-  //   and optionally RESEND_API_KEY, EMAIL_FROM, CONTACT_INBOX, SITE_URL
+  // Secrets are NOT stored here. Set them with `wrangler secret put <n>`:
+  //   DATABASE_URL (Supabase pooler string for the photolab_app role), FLUTTERWAVE_SECRET_KEY,
+  //   FLUTTERWAVE_WEBHOOK_HASH, SITE_URL, and optionally RESEND_API_KEY, EMAIL_FROM, CONTACT_INBOX.
+  //   Only if the project still uses the legacy JWT secret: SUPABASE_JWT_SECRET.
 }

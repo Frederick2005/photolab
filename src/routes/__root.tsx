@@ -4,10 +4,8 @@ import {
   HeadContent,
   createRootRoute,
   Link,
-  useRouter,
 } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { useEffect } from 'react'
 import { ThemeProvider } from '@/components/theme-provider'
 import { CartProvider } from '@/lib/cart-store'
 import { AuthProvider } from '@/lib/auth-context'
@@ -19,29 +17,101 @@ import CookieConsent from '@/components/cookie-consent'
 import { Home, Search } from 'lucide-react'
 import appCss from '@/styles.css?url'
 
+const SITE_NAME = "Oscar's PhotoHub"
+const HOME_TITLE = `${SITE_NAME} — Fine Art Photography`
+const DEFAULT_DESCRIPTION =
+  'Museum-quality fine art photography as framed prints and digital downloads, photographed by Oscar.'
+
+/** Search-result titles and descriptions for pages that do not set their own. Pages that do (photos, collections…) win. */
+const PAGES: Record<string, { title: string; description: string }> = {
+  '/explore': {
+    title: 'Explore Photography',
+    description: 'Browse the full collection of fine art photographs. Filter by theme, orientation, country and price.',
+  },
+  '/collections': {
+    title: 'Photography Collections',
+    description: 'Curated photo collections from around the world, available as framed prints and digital downloads.',
+  },
+  '/print-shop': {
+    title: 'Print Shop',
+    description: 'Gallery-quality framed photographic prints in a choice of sizes and frames, shipped to your door.',
+  },
+  '/downloads': {
+    title: 'Digital Downloads',
+    description: 'High-resolution photo downloads with personal, editorial and commercial licences.',
+  },
+  '/journal': {
+    title: 'Journal',
+    description: 'Stories, field notes and behind-the-scenes from the photographer.',
+  },
+  '/about': {
+    title: 'About the Photographer',
+    description: `The story behind ${SITE_NAME} and the photographer who made these images.`,
+  },
+  '/contact': {
+    title: 'Contact',
+    description: 'Get in touch about prints, licensing, commissions or your order.',
+  },
+  '/licensing': {
+    title: 'Photo Licensing',
+    description: 'Personal, editorial and commercial licences for digital photo downloads, explained.',
+  },
+  '/privacy': { title: 'Privacy Policy', description: `How ${SITE_NAME} collects, uses and protects your data.` },
+  '/terms': { title: 'Terms of Service', description: `The terms for using ${SITE_NAME} and buying from it.` },
+  '/copyright': { title: 'Copyright Notice', description: `Copyright and usage information for images on ${SITE_NAME}.` },
+  '/cookies': { title: 'Cookie Policy', description: `Which cookies ${SITE_NAME} uses and why.` },
+}
+
+const SITE_URL = ((import.meta.env.VITE_SITE_URL as string | undefined) ?? '').replace(/\/$/, '')
+const GOOGLE_VERIFICATION = import.meta.env.VITE_GOOGLE_SITE_VERIFICATION as string | undefined
+
 export const Route = createRootRoute({
-  head: () => ({
-    meta: [
-      { charSet: 'utf-8' },
-      { name: 'viewport', content: 'width=device-width, initial-scale=1' },
-      {
-        title: "Oscar's PhotoHub — Fine Art Photography",
-      },
-      {
-        name: 'description',
-        content: 'Museum-quality photography for your walls and screens.',
-      },
-    ],
-    links: [
-      { rel: 'stylesheet', href: appCss },
-      { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
-      { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossOrigin: 'anonymous' },
-      {
-        rel: 'stylesheet',
-        href: 'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@400;500;600;700;900&display=swap',
-      },
-    ],
-  }),
+  head: ({ matches }: any) => {
+    const last = matches?.[matches.length - 1]
+    const path: string = ((last?.pathname as string | undefined) ?? '/').replace(/(.)\/$/, '$1')
+    const page = PAGES[path]
+    const title = page ? `${page.title} | ${SITE_NAME}` : HOME_TITLE
+    const description = page?.description ?? DEFAULT_DESCRIPTION
+    const url = SITE_URL ? `${SITE_URL}${path === '/' ? '' : path}` : undefined
+
+    const jsonLd = SITE_URL
+      ? JSON.stringify([
+          { '@context': 'https://schema.org', '@type': 'Organization', name: SITE_NAME, url: SITE_URL },
+          { '@context': 'https://schema.org', '@type': 'WebSite', name: SITE_NAME, url: SITE_URL },
+        ])
+      : null
+
+    return {
+      meta: [
+        { charSet: 'utf-8' },
+        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+        { title },
+        { name: 'description', content: description },
+        { name: 'theme-color', content: '#111111' },
+        { property: 'og:site_name', content: SITE_NAME },
+        { property: 'og:type', content: 'website' },
+        { property: 'og:title', content: title },
+        { property: 'og:description', content: description },
+        ...(url ? [{ property: 'og:url', content: url }] : []),
+        { name: 'twitter:card', content: 'summary_large_image' },
+        { name: 'twitter:title', content: title },
+        { name: 'twitter:description', content: description },
+        ...(GOOGLE_VERIFICATION ? [{ name: 'google-site-verification', content: GOOGLE_VERIFICATION }] : []),
+      ],
+      links: [
+        ...(url ? [{ rel: 'canonical', href: url }] : []),
+        { rel: 'icon', href: '/favicon.svg', type: 'image/svg+xml' },
+        { rel: 'stylesheet', href: appCss },
+        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
+        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossOrigin: 'anonymous' },
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:wght@400;500;600;700;900&display=swap',
+        },
+      ],
+      scripts: jsonLd ? [{ type: 'application/ld+json', children: jsonLd }] : [],
+    }
+  },
   component: RootComponent,
   notFoundComponent: NotFound,
 })

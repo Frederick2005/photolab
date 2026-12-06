@@ -1,66 +1,80 @@
 # Going live: step-by-step
 
-You need: a computer with Node.js 20+, the project (`git clone` + `npm install`), and free accounts at Cloudflare, Neon (already created), and Flutterwave.
+You need: Node.js 20+, the project (`git clone` + `npm install`), and accounts at Supabase (project **photolab**, already
+created and migrated), Cloudflare, and Flutterwave.
 
-## 1. Cloudflare: storage bucket
-1. Log in at https://dash.cloudflare.com → **R2 Object Storage** → **Create bucket**.
-2. Name it exactly `oscars-photohub-photos`. Leave public access OFF.
+## 1. Give the API role a password (Supabase)
+The database tables are already created. The restricted role the API uses, `photolab_app`, has no password yet.
+Supabase dashboard → **SQL Editor**, run (pick your own long password, **letters and numbers only** so it needs no URL encoding):
 
-## 2. Tell the site where the database and login live
-Create a file named `.env` in the project folder (never commit it):
-
+```sql
+ALTER ROLE photolab_app WITH PASSWORD 'REPLACE-WITH-A-LONG-RANDOM-PASSWORD';
 ```
-VITE_NEON_AUTH_URL=https://ep-mute-fire-bhoup5hz.neonauth.c-10.eu-central-1.aws.neon.tech/photolab/auth
-VITE_SITE_URL=https://YOUR-DOMAIN-OR-workers.dev-ADDRESS
-```
+Never commit or paste this password anywhere except step 3.
 
-## 3. Log in to Cloudflare and add the secrets
-```
-npx wrangler login
-npx wrangler secret put DATABASE_URL            # the photolab_app connection string from Neon (pooled host)
-npx wrangler secret put NEON_AUTH_JWKS_URL      # https://ep-mute-fire-bhoup5hz.neonauth.c-10.eu-central-1.aws.neon.tech/photolab/auth/.well-known/jwks.json
-npx wrangler secret put SITE_URL                # same address as VITE_SITE_URL
-npx wrangler secret put FLUTTERWAVE_SECRET_KEY  # Flutterwave dashboard → Settings → API keys
-npx wrangler secret put FLUTTERWAVE_WEBHOOK_HASH  # any long random text you invent; you paste the same text into Flutterwave in step 6
-```
-Optional (order emails + contact form alerts): `RESEND_API_KEY`, `EMAIL_FROM`, `CONTACT_INBOX`.
+## 2. Find the connection string
+Supabase dashboard → **Connect** → **Transaction pooler** (port 6543). It looks like:
+`postgresql://postgres.<ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:6543/postgres`
+Change the user from `postgres.<ref>` to **`photolab_app.<ref>`** and put the password from step 1 in. Use the exact host the
+dashboard shows. Do not add `?sslmode=`.
 
-First, **rotate the database password** (it was shown in chat): Neon console → your project → Roles → `photolab_app` → Reset password, then use the new connection string above.
-
-## 4. Deploy
+## 3. Cloudflare: bucket and secrets
+1. dash.cloudflare.com → **R2 Object Storage** → **Create bucket** named exactly `oscars-photohub-photos` (public access OFF).
+2. `npx wrangler login`, then:
 ```
-npm run deploy
+npx wrangler secret put DATABASE_URL              # the string from step 2
+npx wrangler secret put SITE_URL                  # https://your-domain.com (no trailing slash)
+npx wrangler secret put FLUTTERWAVE_SECRET_KEY    # Flutterwave → Settings → API keys
+npx wrangler secret put FLUTTERWAVE_WEBHOOK_HASH  # any long random text; reuse it in step 6
 ```
-Wrangler prints your site address (`https://oscars-photohub.<something>.workers.dev`). Use it as `VITE_SITE_URL`/`SITE_URL` if you have no domain yet (re-run steps 2–4 after you change it).
-Custom domain: Cloudflare dashboard → Workers → your worker → Settings → Domains.
+Optional (order emails + contact alerts): `RESEND_API_KEY`, `EMAIL_FROM`, `CONTACT_INBOX`.
+`SUPABASE_URL` is already in `wrangler.jsonc`. Only if sign-in fails with "unauthenticated" on a valid login, the project may
+still use the legacy JWT secret: add `SUPABASE_JWT_SECRET` (Supabase → Project Settings → JWT Keys).
 
-Note: Cloudflare's free Workers plan has a very small CPU allowance; if pages show error 1102, switch to the $5/month Workers plan.
+## 4. Build settings
+Create `.env` next to `package.json` (never commit it) from `.env.example`. Set `VITE_SITE_URL` to your real address.
+Then `npm run deploy`. Wrangler prints the `*.workers.dev` address if you have no domain yet; use it as `VITE_SITE_URL`/`SITE_URL`
+and redeploy later when the domain is ready. Custom domain: Cloudflare → Workers → your worker → Settings → Domains.
 
-## 5. Allow your site to sign people in
-Neon console → your project → **Auth** → **Domains** → add your site address (e.g. `https://oscars-photohub.xxx.workers.dev`), including the `https://`.
+## 5. Supabase Auth settings (Authentication → …)
+- **URL Configuration**: Site URL = your address. Add Redirect URLs: `https://your-domain.com/**` and `http://localhost:3000/**`.
+  Password-reset and confirmation links break without these.
+- **Sign In / Providers → Email**: keep "Confirm email" ON for a real shop. Set minimum password length to 8.
+- **SMTP Settings**: the built-in email sender is for testing only and is heavily rate-limited. Before launch, connect your own
+  SMTP provider (Resend, Postmark, etc.) or confirmation and reset emails will stop arriving.
 
 ## 6. Payments (Flutterwave)
-Flutterwave dashboard → Settings → **Webhooks**:
-- URL: `https://YOUR-SITE/api/webhooks/flutterwave`
-- Secret hash: the exact text you used for `FLUTTERWAVE_WEBHOOK_HASH`
-Test with Flutterwave's test keys first, then switch to live keys (`wrangler secret put FLUTTERWAVE_SECRET_KEY` again).
+Dashboard → Settings → **Webhooks**: URL `https://YOUR-SITE/api/webhooks/flutterwave`, secret hash = your `FLUTTERWAVE_WEBHOOK_HASH`.
+Test with test keys first, then switch to live keys (`wrangler secret put FLUTTERWAVE_SECRET_KEY` again).
 
 ## 7. Make yourself the admin
-1. Open your site and **sign up** with your own email.
-2. Neon console → SQL Editor, run (with your email):
+1. Open the site and **sign up** with your email (confirm it if asked).
+2. Supabase → SQL Editor:
 ```sql
-UPDATE neon_auth."user" SET role = 'admin' WHERE email = 'you@example.com';
+UPDATE public.profiles SET role = 'admin' WHERE email = 'you@example.com';
 ```
-3. Sign out and in again, then open `/admin` on your site.
+3. Sign out and in again, then open `/admin`.
+To ban someone: `UPDATE public.profiles SET banned = true WHERE email = '…';`
 
 ## 8. Add your content (everything is in /admin)
-- **Categories & collections**: eight starter categories are already there. Add collections (e.g. "Murchison Falls") with a cover image.
-- **Photos → Upload a photo**: choose one full-quality JPEG/PNG/WebP. The site makes the watermarked preview and thumbnail itself, reads camera details from the file, and keeps your original private for buyers of the digital download. Fill in the title, story, prices, category, and what is for sale.
-- **Journal**: write posts with a cover image.
-- **Orders**: see paid orders, the shipping address for prints, and mark them shipped / delivered.
-- **Messages**: contact-form messages.
+Collections, photos (upload makes the watermarked preview, thumbnail and EXIF automatically), journal posts, orders, messages.
+Google only sees what is published, so add a good set of photos before asking it to crawl the site.
 
 ## 9. Before real customers
-- Place a test order with Flutterwave test keys and confirm: order turns `paid`, receipt/download works in **Account**.
-- Check `Orders` shows it.
-- Run `npx wrangler tail` while testing to watch for errors.
+Place a test order with Flutterwave test keys: the order turns `paid`, the receipt and download work in **Account**, and
+**Orders** shows it. Watch `npx wrangler tail` while testing.
+
+## 10. Launch on Google
+The site already ships: a per-page title, description and canonical link, Open Graph/Twitter tags, schema.org JSON-LD
+(Organization, WebSite, and Product on every photo), an auto-updating `/sitemap.xml` with image entries, a correct
+`/robots.txt`, a favicon, and `noindex` on private pages (account, checkout, sign-in, admin, API).
+
+1. Put the site on its real domain (step 4) and set `VITE_SITE_URL` / `SITE_URL` to it, then redeploy.
+2. Open `https://your-domain.com/robots.txt` and `/sitemap.xml` and confirm they show your domain.
+3. **Google Search Console** → add your property.
+   - Easiest: **Domain** property and the DNS TXT record Google gives you (Cloudflare DNS).
+   - Or **URL prefix** with the HTML tag method: put the `content="…"` value in `.env` as `VITE_GOOGLE_SITE_VERIFICATION`, redeploy, then click Verify.
+4. Search Console → **Sitemaps** → submit `sitemap.xml`.
+5. **URL Inspection** → test your home page and one photo page → **Request indexing**.
+6. Check a photo page in Google's **Rich Results Test** (Product).
+7. Optional: **Google Analytics 4**. It needs a consent banner wired to the existing cookie notice and a CSP update, so ask before adding it.
