@@ -6,8 +6,15 @@
   "main": "src/server.ts",
   "observability": { "enabled": true },
   // Public values (safe to commit). Secrets are set with `wrangler secret put`, see below.
+  // ...
   "vars": {
-    "SUPABASE_URL": "https://bjnbvjalrdfhytmwpzqw.supabase.co"
+    "DATABASE_URL": "postgresql://postgres.bjnbvjalrdfhytmwpzqw:k8Hq2mZx7LpR4wNc9TbY@aws-1-eu-west-1.pooler.supabase.com:6543/postgres",
+    "SUPABASE_URL": "https://bjnbvjalrdfhytmwpzqw.supabase.co",
+    "VITE_SITE_URL": "https://oscars-photohub.fredrickakampa-22f.workers.dev",
+    "VITE_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_eb6HifAvEsG9_n8tTkvKGg_n6DsCS1D"
+  },
+  // ...
+
   },
   // Per-IP rate limits (Workers Rate Limiting). period must be 10 or 60 seconds.
   "ratelimits": [
