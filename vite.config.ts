@@ -7,7 +7,10 @@ import viteTsconfigPaths from 'vite-tsconfig-paths'
 
 export default defineConfig(({ command }) => ({
   plugins: [
-    ...(command === 'build' ? [cloudflare()] : []),
+    // The Worker must be built inside TanStack Start's own `ssr` environment. Without this, the plugin
+    // creates a second environment named after the Worker, and the page markup points at a dev-only
+    // script (/@id/virtual:tanstack-start-dev-client-entry) that 404s in production, so no client JS runs.
+    ...(command === 'build' ? [cloudflare({ viteEnvironment: { name: 'ssr' } })] : []),
     viteTsconfigPaths(),
     tanstackStart(),
     react(),

@@ -12,7 +12,9 @@ Copy everything in this folder over your repo (same paths), then:
 Photo storage now uses Supabase Storage (private bucket `photos`, already set up) instead of Cloudflare R2, so no R2/card is needed
 and the `r2_buckets` entry is gone from wrangler.jsonc. Add the Cloudflare secret `SUPABASE_SECRET_KEY`.
 
-Changed: package.json, wrangler.jsonc, .env.example, README.md, docs/SETUP.md, src/server.ts, src/server/{env,db,auth,storage}.server.ts,
+FIX for pages not becoming interactive: vite.config.ts now builds the Worker in the `ssr` environment.
+
+Changed: vite.config.ts, package.json, wrangler.jsonc, .env.example, README.md, docs/SETUP.md, src/server.ts, src/server/{env,db,auth,storage}.server.ts,
 src/lib/{api.ts,auth-context.tsx,neon-auth.ts}, src/routes/{__root,signup,photos/$slug}.tsx
 New: src/lib/supabase.ts, src/routes/reset-password.tsx, src/routes/robots[.]txt.ts, src/routes/sitemap[.]xml.ts,
 public/favicon.svg, supabase/migrations/20261205000000_photolab_supabase_schema.sql
