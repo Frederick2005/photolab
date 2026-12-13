@@ -27,7 +27,15 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     headers['content-type'] = 'application/json'
     body = JSON.stringify(opts.body)
   }
-  const res = await fetch(base() + path, { method: opts.method ?? (body ? 'POST' : 'GET'), headers, body, signal: opts.signal })
+  const url = base() + path
+  const init: RequestInit = { method: opts.method ?? (body ? 'POST' : 'GET'), headers, body, signal: opts.signal }
+  // While a page is being rendered on the server, call our own API in-process (set up in src/server.ts):
+  // a Worker cannot fetch its own public address. In the browser this is a normal fetch.
+  const selfFetch =
+    typeof window === 'undefined'
+      ? ((globalThis as any).__photolabSelfFetch as ((r: Request) => Promise<Response>) | undefined)
+      : undefined
+  const res = selfFetch ? await selfFetch(new Request(url, init)) : await fetch(url, init)
   const text = await res.text()
   let data: any = null
   try {

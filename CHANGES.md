@@ -12,6 +12,9 @@ Copy everything in this folder over your repo (same paths), then:
 Photo storage now uses Supabase Storage (private bucket `photos`, already set up) instead of Cloudflare R2, so no R2/card is needed
 and the `r2_buckets` entry is gone from wrangler.jsonc. Add the Cloudflare secret `SUPABASE_SECRET_KEY`.
 
+FIX for the home/data pages returning 500 on Cloudflare: server-rendered pages now call the API in-process (src/server.ts + src/lib/api.ts)
+instead of fetching their own public address, which Cloudflare blocks (it answers 404).
+
 FIX for pages not becoming interactive: vite.config.ts now builds the Worker in the `ssr` environment.
 
 Changed: vite.config.ts, package.json, wrangler.jsonc, .env.example, README.md, docs/SETUP.md, src/server.ts, src/server/{env,db,auth,storage}.server.ts,

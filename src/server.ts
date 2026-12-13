@@ -4,6 +4,7 @@
 // Importing it (rather than hand-rolling one) avoids a bug where the client hydration
 // script falls back to a dev-only path that 404s in production. We wrap it only to add
 // security headers (and a noindex header for private pages) to every response.
+import { AsyncLocalStorage } from 'node:async_hooks'
 import handler from '@tanstack/react-start/server-entry'
 
 /** Browser sign-in talks to Supabase Auth, so the page's CSP must allow that one origin. */
@@ -43,9 +44,24 @@ function isPrivate(pathname: string): boolean {
   return pathname.startsWith('/api/') && !pathname.startsWith('/api/media/')
 }
 
+/** The browser request currently being served, so internal calls can keep the visitor's IP for rate limiting. */
+const incoming = new AsyncLocalStorage<Request>()
+
+/**
+ * Server-rendered pages load their data from our own /api routes (see src/lib/api.ts). A Worker cannot
+ * fetch its own public address (Cloudflare answers 404), so those calls are handed straight to this
+ * same handler in-process instead of going out over the network.
+ */
+;(globalThis as any).__photolabSelfFetch = (request: Request): Promise<Response> => {
+  const headers = new Headers(request.headers)
+  const ip = incoming.getStore()?.headers.get('cf-connecting-ip')
+  if (ip) headers.set('cf-connecting-ip', ip)
+  return (handler as any).fetch(new Request(request, { headers }))
+}
+
 export default {
   async fetch(request: Request, ...rest: unknown[]): Promise<Response> {
-    const res: Response = await (handler as any).fetch(request, ...rest)
+    const res: Response = await incoming.run(request, () => (handler as any).fetch(request, ...rest))
     // Responses from fetch() can be immutable, so copy before adding headers.
     const out = new Response(res.body, res)
     for (const [k, v] of Object.entries(SECURITY_HEADERS)) if (!out.headers.has(k)) out.headers.set(k, v)
